@@ -1,5 +1,6 @@
 // Layer 1: Navigation, window sizing/docking, compact/responsive transitions, and Svelte RadialMenu coordination.
 import { get } from 'svelte/store';
+import { findBestVisionPickerIndex, visionActive, visionLive } from '../modules/vision/monitor';
 import { tauriService } from '../services/tauri';
 import type { RadialFrame } from '../modules/radial/radial';
 import type { Layout } from '../modules/plugins/plugin-manager';
@@ -598,7 +599,8 @@ export async function openCategory(name: string) {
   const title = `${$groups.findIndex((g) => g.name === name) + 1}. ${name}`;
   const note = getCategoryNote(name);
 
-  pickerState.set({ active: true, name, title, items, index: 0, note });
+  const defaultIndex = findBestVisionPickerIndex(items, get(visionLive), get(visionActive));
+  pickerState.set({ active: true, name, title, items, index: defaultIndex, note });
 
   if (get(radialLayout)) {
     radialShown.set(true);

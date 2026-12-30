@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Modal from '../../components/common/Modal.svelte';
   import Button from '../../components/common/Button.svelte';
   import { detectCityName, parseDivergencePages } from '../../models/import-model.mjs';
@@ -43,6 +44,7 @@
   let fileInput: HTMLInputElement | undefined = $state();
   let quickShortcutMode = $state<'default' | 'custom'>('default');
   let selectedShortcutCategories = $state<string[]>([]);
+  let wasOpen = false;
 
   let noteCategories = $derived([
     ...new Set(draftItems.filter((i) => i.include).map((i) => i.category.trim()).filter(Boolean))
@@ -58,27 +60,33 @@
   }
 
   $effect(() => {
-    if (open) {
-      modalStep = 'form';
-      const edit = $projectEditorMode.edit && $catalog.length > 0;
-      const current = edit ? $activeCity : null;
-      editingId = current?.id || null;
-      cityName = current?.name || '';
-      projectSource = current?.source || 'Cadastro manual';
-      draftItems = current ? current.items.map((i) => ({ ...i, include: true })) : [];
-      draftGuidance = structuredClone(
-        current
-          ? getGuidanceForCity(current)
-          : { parameters: parameterTitles.map((title: string) => ({ title, text: '' })), notes: {} }
-      );
-      draftDocumentText = current?.documentText || '';
-      draftPages = [];
-      pdfFailed = false;
-      readProgress = '';
-      importError = '';
-      quickShortcutMode = 'default';
-      selectedShortcutCategories = [];
-      if (fileInput) fileInput.value = '';
+    const isOpen = open;
+    if (isOpen && !wasOpen) {
+      wasOpen = true;
+      untrack(() => {
+        modalStep = 'form';
+        const edit = $projectEditorMode.edit && $catalog.length > 0;
+        const current = edit ? $activeCity : null;
+        editingId = current?.id || null;
+        cityName = current?.name || '';
+        projectSource = current?.source || 'Cadastro manual';
+        draftItems = current ? current.items.map((i) => ({ ...i, include: true })) : [];
+        draftGuidance = structuredClone(
+          current
+            ? getGuidanceForCity(current)
+            : { parameters: parameterTitles.map((title: string) => ({ title, text: '' })), notes: {} }
+        );
+        draftDocumentText = current?.documentText || '';
+        draftPages = [];
+        pdfFailed = false;
+        readProgress = '';
+        importError = '';
+        quickShortcutMode = 'default';
+        selectedShortcutCategories = [];
+        if (fileInput) fileInput.value = '';
+      });
+    } else if (!isOpen) {
+      wasOpen = false;
     }
   });
 

@@ -1,12 +1,27 @@
-// Layer 4: Persistent real-time Janus Vision monitor.
-// Continuously reads calibrated Lote and Construção screen corners in the background
-// while active, and automatically adjusts Lote / Área Construída divergences upon copy.
+// Layer 4: Persistent real-time Janus Vision monitor with visual region tracker.
+// Continuously reads calibrated Lote and Construção regions in the background while active,
+// follows their "Diferença" anchor if the screen layout shifts, and automatically adjusts
+// Lote / Área Construída divergences both in live previews and upon copy/paste.
 import { get, writable } from 'svelte/store';
 import type { City, Item } from '../../app/config';
-import { fillTemplate, normalize } from '../../models/model.mjs';
+import { directText, fillTemplate } from '../../models/model.mjs';
 import { tauriService } from '../../services/tauri';
 import { capture, clip, getSetup, key as legacyKey, visionBusy, type Box, type Setup } from './screen';
-import { consensus, defaults, labels, names, numberBR, preview, slot, validSelection, validTemplate } from './logic.mjs';
+import { consensus, defaults, labels, names, numberBR, preview, validSelection, validTemplate } from './logic.mjs';
+import {
+  classifyAreaKind,
+  classifyAreaSign,
+  enhancedAreaSlot,
+  extractSignedNumberFromText
+} from './vision-utils.mjs';
+import {
+  buildSearchWindow,
+  extractAnchorTemplate,
+  findTrackedRect,
+  scoreAnchorAtRect,
+  unionWithAnchor,
+  type AnchorTemplate
+} from './tracker';
 import { recognize, stopOCR } from './ocr';
 
 export const REALTIME_SETUP_KEY = 'janus.vision.realtime.1';
@@ -18,6 +33,8 @@ export type VisionLiveState = {
   builtZero: boolean;
   lotShot: string;
   builtShot: string;
+  lotTracked: boolean;
+  builtTracked: boolean;
   demo: boolean;
   scanning: boolean;
   lastUpdated: number;
@@ -31,6 +48,8 @@ const INITIAL_LIVE: VisionLiveState = {
   builtZero: false,
   lotShot: '',
   builtShot: '',
+  lotTracked: false,
+  builtTracked: false,
   demo: false,
   scanning: false,
   lastUpdated: 0,
@@ -45,6 +64,7 @@ let pollTimer = 0;
 let tickBusy = false;
 let lastHashes: [number, number] = [0, 0];
 let manualHold: [boolean, boolean] = [false, false];
+let missCounts: [number, number] = [0, 0];
 
 function loadRealtimeSetup(fallbackCityId = ''): Setup | undefined {
   try {
@@ -53,7 +73,9 @@ function loadRealtimeSetup(fallbackCityId = ''): Setup | undefined {
       return {
         monitor: raw.monitor as Box,
         rects: raw.rects.slice(0, 2) as Box[],
-        auto: true
+        auto: true,
+        anchors: Array.isArray(raw.anchors) ? (raw.anchors.slice(0, 2) as (AnchorTemplate | null)[]) : undefined,
+        track: raw.track !== false
       };
     }
   } catch {
@@ -65,7 +87,8 @@ function loadRealtimeSetup(fallbackCityId = ''): Setup | undefined {
       return {
         monitor: legacy.monitor,
         rects: legacy.rects.slice(0, 2),
-        auto: true
+        auto: true,
+        track: true
       };
     }
   }
@@ -84,12 +107,27 @@ export function saveVisionSetup(next: Setup) {
   const normalized: Setup = {
     monitor: next.monitor,
     rects: next.rects.slice(0, 2),
-    auto: true
+    auto: true,
+    anchors: next.anchors?.slice(0, 2),
+    track: next.track !== false
   };
-  localStorage.setItem(REALTIME_SETUP_KEY, JSON.stringify(normalized));
+  try {
+    localStorage.setItem(REALTIME_SETUP_KEY, JSON.stringify(normalized));
+  } catch {
+    // Fallback without anchors if storage quota is tight
+    const slim: Setup = { monitor: normalized.monitor, rects: normalized.rects, auto: true, track: normalized.track };
+    localStorage.setItem(REALTIME_SETUP_KEY, JSON.stringify(slim));
+  }
   visionSetup.set(normalized);
   lastHashes = [0, 0];
   manualHold = [false, false];
+  missCounts = [0, 0];
+}
+
+export function setVisionTrackingEnabled(enabled: boolean) {
+  const current = get(visionSetup);
+  if (!current) return;
+  saveVisionSetup({ ...current, track: enabled });
 }
 
 export function clearVisionSetup(cityId = '') {
@@ -97,11 +135,13 @@ export function clearVisionSetup(cityId = '') {
   localStorage.removeItem(REALTIME_SETUP_KEY);
   if (cityId) localStorage.removeItem(legacyKey(cityId));
   visionSetup.set(undefined);
-  visionLive.set({ ...INITIAL_LIVE, message: 'Cantos da tela removidos.' });
+  visionLive.set({ ...INITIAL_LIVE, message: 'Regiões de Lote e Construção removidas.' });
 }
 
 export function loadCityVisionTemplates(city: City): string[] {
-  const base = defaults.map((text, i) => city.items.find((item) => slot(item) === i)?.text ?? text);
+  const base = defaults.map(
+    (text, i) => city.items.find((item) => enhancedAreaSlot(item) === i)?.text ?? text
+  );
   try {
     const list = JSON.parse(localStorage.getItem(legacyKey(city.id) + '.texts') ?? 'null');
     if (Array.isArray(list) && list.length === 4 && list.every(validTemplate)) {
@@ -133,44 +173,6 @@ function hashCanvasPixels(canvas: HTMLCanvasElement): number {
   return hash >>> 0;
 }
 
-function normalizeOcrToken(raw: string): { formatted: string; isZero: boolean } {
-  const cleaned = String(raw || '')
-    .trim()
-    .replace(/\s+/g, '')
-    .replace(/[−–—]/g, '-');
-  if (!cleaned) return { formatted: '', isZero: false };
-
-  // Direct pt-BR match
-  if (numberBR(cleaned) !== null) {
-    return { formatted: cleaned, isZero: false };
-  }
-
-  // Zero reading like 0,00 or 0.00
-  if (/^[+-]?0+(?:[.,]0{1,3})?$/.test(cleaned)) {
-    return { formatted: '', isZero: true };
-  }
-
-  // Convert dot-decimal reading (e.g. -133.96 or 45.20) to pt-BR comma format
-  const dotDecimal = cleaned.match(/^([+-]?\d{1,6})\.(\d{2})$/);
-  if (dotDecimal) {
-    const candidate = `${dotDecimal[1]},${dotDecimal[2]}`;
-    if (numberBR(candidate) !== null) {
-      return { formatted: candidate, isZero: false };
-    }
-  }
-
-  // Single decimal digit (e.g. 12,5 -> 12,50)
-  const oneDecimal = cleaned.match(/^([+-]?\d{1,6})[.,](\d)$/);
-  if (oneDecimal) {
-    const candidate = `${oneDecimal[1]},${oneDecimal[2]}0`;
-    if (numberBR(candidate) !== null) {
-      return { formatted: candidate, isZero: false };
-    }
-  }
-
-  return { formatted: '', isZero: false };
-}
-
 function extractBestReading(readings: ReadonlyArray<readonly [string, number]>): {
   value: string;
   isZero: boolean;
@@ -179,20 +181,100 @@ function extractBestReading(readings: ReadonlyArray<readonly [string, number]>):
   if (strict) return { value: strict, isZero: false };
 
   let sawZero = false;
-  const normalizedCandidates: { text: string; conf: number }[] = [];
+  const counts = new Map<string, { votes: number; maxConf: number }>();
+
   for (const [raw, conf] of readings) {
-    if (conf < 52) continue;
-    const { formatted, isZero } = normalizeOcrToken(raw);
+    if (conf < 45) continue;
+    const { formatted, isZero } = extractSignedNumberFromText(raw);
     if (isZero) sawZero = true;
-    if (formatted) normalizedCandidates.push({ text: formatted, conf });
+    if (formatted) {
+      const prev = counts.get(formatted);
+      if (prev) {
+        prev.votes += 1;
+        prev.maxConf = Math.max(prev.maxConf, conf);
+      } else {
+        counts.set(formatted, { votes: 1, maxConf: conf });
+      }
+    }
   }
 
-  if (normalizedCandidates.length > 0) {
-    normalizedCandidates.sort((a, b) => b.conf - a.conf);
-    return { value: normalizedCandidates[0].text, isZero: false };
+  if (counts.size > 0) {
+    const ranked = [...counts.entries()].sort((a, b) => {
+      if (b[1].votes !== a[1].votes) return b[1].votes - a[1].votes;
+      return b[1].maxConf - a[1].maxConf;
+    });
+    return { value: ranked[0][0], isZero: false };
   }
 
   return { value: '', isZero: sawZero };
+}
+
+async function captureRegionWithTracking(
+  setup: Setup,
+  kind: 0 | 1
+): Promise<{ canvas: HTMLCanvasElement; rect: Box; relocated: boolean }> {
+  let rect = setup.rects[kind];
+  const anchor = setup.track !== false ? (setup.anchors?.[kind] ?? null) : null;
+
+  if (!anchor) {
+    const snap = await capture(setup.monitor, rect);
+    return { canvas: snap.canvas, rect, relocated: false };
+  }
+
+  const probeBox = unionWithAnchor(rect, anchor, setup.monitor);
+  const probeSnap = await capture(setup.monitor, probeBox);
+  const score = scoreAnchorAtRect(probeSnap.canvas, [probeBox[0], probeBox[1]], rect, anchor);
+
+  if (score >= 0.72) {
+    missCounts[kind] = 0;
+    const localRect: Box = [rect[0] - probeBox[0], rect[1] - probeBox[1], rect[2], rect[3]];
+    return { canvas: clip(probeSnap.canvas, localRect), rect, relocated: false };
+  }
+
+  // Anchor shifted — search nearby window first (fast), or full monitor every 3rd miss
+  missCounts[kind] += 1;
+  const searchFull = missCounts[kind] % 3 === 0;
+  const searchBox: Box = searchFull
+    ? [0, 0, setup.monitor[2], setup.monitor[3]]
+    : buildSearchWindow(rect, anchor, setup.monitor, 180, 300);
+
+  const searchSnap = searchFull
+    ? await capture(setup.monitor)
+    : await capture(setup.monitor, searchBox);
+
+  const found = findTrackedRect(
+    searchSnap.canvas,
+    [searchBox[0], searchBox[1]],
+    rect,
+    anchor,
+    setup.monitor,
+    0.75
+  );
+
+  if (found) {
+    missCounts[kind] = 0;
+    rect = found.rect;
+    // Update live setup rects so next tick starts at the new position immediately
+    const nextRects: Box[] = [...setup.rects];
+    nextRects[kind] = rect;
+    visionSetup.set({ ...setup, rects: nextRects });
+
+    const localNew: Box = [rect[0] - searchBox[0], rect[1] - searchBox[1], rect[2], rect[3]];
+    if (
+      localNew[0] >= 0 &&
+      localNew[1] >= 0 &&
+      localNew[0] + localNew[2] <= searchSnap.canvas.width &&
+      localNew[1] + localNew[3] <= searchSnap.canvas.height
+    ) {
+      return { canvas: clip(searchSnap.canvas, localNew), rect, relocated: true };
+    }
+    const fresh = await capture(setup.monitor, rect);
+    return { canvas: fresh.canvas, rect, relocated: true };
+  }
+
+  // Fallback to current box even if anchor temporarily occluded
+  const localRect: Box = [rect[0] - probeBox[0], rect[1] - probeBox[1], rect[2], rect[3]];
+  return { canvas: clip(probeSnap.canvas, localRect), rect, relocated: false };
 }
 
 export async function runVisionPollTick(force = false) {
@@ -202,21 +284,22 @@ export async function runVisionPollTick(force = false) {
 
   const setup = get(visionSetup);
   if (!setup || !validSelection(setup.rects, setup.monitor[2], setup.monitor[3])) {
-    deactivateVision('Selecione os cantos de Lote e Construção primeiro.');
+    deactivateVision('Selecione as áreas de Lote e Construção primeiro.');
     return;
   }
   if (!tauriService.isNative) return;
 
   tickBusy = true;
   try {
-    const lotSnap = await capture(setup.monitor, setup.rects[0]);
-    const builtSnap = await capture(setup.monitor, setup.rects[1]);
+    const lotResult = await captureRegionWithTracking(setup, 0);
+    const updatedSetup = get(visionSetup) ?? setup;
+    const builtResult = await captureRegionWithTracking(updatedSetup, 1);
     if (!get(visionActive)) return;
 
-    const h0 = hashCanvasPixels(lotSnap.canvas);
-    const h1 = hashCanvasPixels(builtSnap.canvas);
-    const changed0 = force || h0 !== lastHashes[0];
-    const changed1 = force || h1 !== lastHashes[1];
+    const h0 = hashCanvasPixels(lotResult.canvas);
+    const h1 = hashCanvasPixels(builtResult.canvas);
+    const changed0 = force || lotResult.relocated || h0 !== lastHashes[0];
+    const changed1 = force || builtResult.relocated || h1 !== lastHashes[1];
 
     if (!changed0 && !changed1) {
       return;
@@ -235,8 +318,8 @@ export async function runVisionPollTick(force = false) {
     if (changed0) {
       lastHashes[0] = h0;
       manualHold[0] = false;
-      nextLotShot = lotSnap.canvas.toDataURL();
-      const r0 = extractBestReading(await recognize(lotSnap.canvas));
+      nextLotShot = lotResult.canvas.toDataURL();
+      const r0 = extractBestReading(await recognize(lotResult.canvas));
       nextLotVal = r0.value;
       nextLotZero = r0.isZero;
     }
@@ -244,14 +327,15 @@ export async function runVisionPollTick(force = false) {
     if (changed1) {
       lastHashes[1] = h1;
       manualHold[1] = false;
-      nextBuiltShot = builtSnap.canvas.toDataURL();
-      const r1 = extractBestReading(await recognize(builtSnap.canvas));
+      nextBuiltShot = builtResult.canvas.toDataURL();
+      const r1 = extractBestReading(await recognize(builtResult.canvas));
       nextBuiltVal = r1.value;
       nextBuiltZero = r1.isZero;
     }
 
     if (!get(visionActive)) return;
 
+    const relocatedAny = lotResult.relocated || builtResult.relocated;
     visionLive.update((s) => ({
       ...s,
       lotValue: manualHold[0] ? s.lotValue : nextLotVal,
@@ -260,10 +344,14 @@ export async function runVisionPollTick(force = false) {
       builtZero: manualHold[1] ? false : nextBuiltZero,
       lotShot: nextLotShot,
       builtShot: nextBuiltShot,
+      lotTracked: lotResult.relocated || s.lotTracked,
+      builtTracked: builtResult.relocated || s.builtTracked,
       demo: false,
       scanning: false,
       lastUpdated: Date.now(),
-      message: 'Monitorando Lote e Construção em tempo real.'
+      message: relocatedAny
+        ? 'Tracker acompanhou a nova posição de Diferença em tempo real.'
+        : 'Monitorando Lote e Construção em tempo real.'
     }));
   } catch (err) {
     visionLive.update((s) => ({
@@ -286,13 +374,14 @@ export async function activateVision(crops?: HTMLCanvasElement[], isDemo = false
       ...s,
       scanning: true,
       demo: isDemo,
-      message: 'Iniciando leitura dos cantos selecionados…'
+      message: 'Iniciando leitura de Lote e Construção…'
     }));
     try {
       const r0 = extractBestReading(await recognize(crops[0]));
       const r1 = extractBestReading(await recognize(crops[1]));
       lastHashes = [hashCanvasPixels(crops[0]), hashCanvasPixels(crops[1])];
       manualHold = [false, false];
+      missCounts = [0, 0];
       visionLive.set({
         lotValue: r0.value,
         builtValue: r1.value,
@@ -300,12 +389,14 @@ export async function activateVision(crops?: HTMLCanvasElement[], isDemo = false
         builtZero: r1.isZero,
         lotShot: crops[0].toDataURL(),
         builtShot: crops[1].toDataURL(),
+        lotTracked: false,
+        builtTracked: false,
         demo: isDemo,
         scanning: false,
         lastUpdated: Date.now(),
         message: isDemo
-          ? 'Modo de teste ativo. As divergências copiadas usarão esta leitura até desativar.'
-          : 'Vision ativo permanentemente em tempo real.'
+          ? 'Modo de teste ativo. As divergências usarão esta leitura até desativar.'
+          : 'Vision ativo em tempo real com rastreamento automático.'
       });
     } finally {
       visionBusy.set(false);
@@ -323,18 +414,19 @@ export async function activateVision(crops?: HTMLCanvasElement[], isDemo = false
   if (!setup || !validSelection(setup.rects, setup.monitor[2], setup.monitor[3])) {
     visionLive.update((s) => ({
       ...s,
-      message: 'Selecione os cantos de Lote e Construção na tela para iniciar.'
+      message: 'Selecione Lote e Construção na tela para iniciar.'
     }));
     return;
   }
 
   lastHashes = [0, 0];
   manualHold = [false, false];
+  missCounts = [0, 0];
   visionActive.set(true);
   visionLive.update((s) => ({
     ...s,
     demo: false,
-    message: 'Vision ativo permanentemente em tempo real.'
+    message: 'Vision ativo em tempo real com rastreamento automático.'
   }));
 
   if (tauriService.isNative) {
@@ -354,6 +446,8 @@ export function deactivateVision(customMessage = 'Vision desativado.') {
     ...s,
     scanning: false,
     demo: false,
+    lotTracked: false,
+    builtTracked: false,
     message: customMessage
   }));
 }
@@ -371,22 +465,17 @@ export function applyCalibrationCrops(source: HTMLCanvasElement, rects: Box[], b
   const pair = rects.slice(0, 2);
   const crops = pair.map((r) => clip(source, r));
   if (!isDemo) {
-    saveVisionSetup({ monitor: bounds, rects: pair, auto: true });
+    const anchors: (AnchorTemplate | null)[] = [
+      extractAnchorTemplate(source, pair[0]),
+      extractAnchorTemplate(source, pair[1])
+    ];
+    saveVisionSetup({ monitor: bounds, rects: pair, auto: true, anchors, track: true });
   }
   return activateVision(crops, isDemo);
 }
 
 export function detectAreaDivergenceKind(item: Item): 0 | 1 | -1 {
-  const s = slot(item);
-  if (s === 0 || s === 1) return 0;
-  if (s === 2 || s === 3) return 1;
-  if (!item || typeof item.text !== 'string' || !item.text.includes('{X}')) return -1;
-  const combined = normalize(`${item.category || ''} ${item.text}`);
-  const isBuilt = /\b(?:area\s+(?:construida|edificada|predial)|construcao|edificacao)\b/.test(combined);
-  const isLot = /\b(?:area\s+(?:do\s+)?(?:lote|terreno)|lote)\b/.test(combined);
-  if (isBuilt && !isLot) return 1;
-  if (isLot && !isBuilt) return 0;
-  return -1;
+  return classifyAreaKind(item) as 0 | 1 | -1;
 }
 
 export function previewLiveDivergence(kind: 0 | 1, city: City): string {
@@ -395,6 +484,69 @@ export function previewLiveDivergence(kind: 0 | 1, city: City): string {
   if (numberBR(value) === null) return '';
   const templates = loadCityVisionTemplates(city);
   return preview(value, templates, kind);
+}
+
+/**
+ * Formats a divergence item's displayed text reactively when Vision is active,
+ * so Divergências, Ctrl+Shift+1..0 picker, and RadialMenu immediately display
+ * the live measured m² value.
+ */
+export function formatDivergenceWithVision(
+  item: Item,
+  city: City,
+  live: VisionLiveState,
+  active: boolean
+): { text: string; adjusted: boolean; badge: string } {
+  const fallback = directText(item.text);
+  if (!active) return { text: fallback, adjusted: false, badge: '' };
+
+  const kind = classifyAreaKind(item);
+  if (kind === -1) return { text: fallback, adjusted: false, badge: '' };
+
+  const rawValue = kind === 0 ? live.lotValue : live.builtValue;
+  const num = numberBR(rawValue);
+  if (num === null) return { text: fallback, adjusted: false, badge: '' };
+
+  const absFormatted = Math.abs(num).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+  const liveSign = num < 0 ? -1 : 1;
+  const itemSign = classifyAreaSign(item);
+
+  // If this item matches the live sign (or is sign-neutral), fill {X} directly
+  if (itemSign === 0 || itemSign === liveSign) {
+    const filled = validTemplate(item.text)
+      ? fillTemplate(item.text, { X: absFormatted })
+      : preview(rawValue, loadCityVisionTemplates(city), kind);
+    return {
+      text: filled || fallback,
+      adjusted: true,
+      badge: `Vision · ${num > 0 ? '+' : '-'}${absFormatted} m²`
+    };
+  }
+
+  return { text: fallback, adjusted: false, badge: '' };
+}
+
+/**
+ * Finds the best default item index in a category picker (e.g. Ctrl+Shift+1)
+ * matching Vision's current live sign (aumento vs redução) so pressing Enter
+ * immediately applies the exact live divergence.
+ */
+export function findBestVisionPickerIndex(items: Item[], live: VisionLiveState, active: boolean): number {
+  if (!active || !items.length) return 0;
+  for (let i = 0; i < items.length; i++) {
+    const kind = classifyAreaKind(items[i]);
+    if (kind === -1) continue;
+    const rawValue = kind === 0 ? live.lotValue : live.builtValue;
+    const num = numberBR(rawValue);
+    if (num === null) continue;
+    const liveSign = num < 0 ? -1 : 1;
+    const itemSign = classifyAreaSign(items[i]);
+    if (itemSign === liveSign) return i;
+  }
+  return 0;
 }
 
 export type VisionCopyResolution =
@@ -424,7 +576,7 @@ export function resolveVisionDivergenceForCopy(item: Item, city: City): VisionCo
 
   const targetSlot = kind * 2 + (num < 0 ? 1 : 0);
   const templates = loadCityVisionTemplates(city);
-  const itemSlot = slot(item);
+  const itemSlot = enhancedAreaSlot(item);
 
   // If the user clicked an item that already matches the live sign (or is a generic {X} template), preserve its wording;
   // if the sign on screen is the opposite (e.g. clicked aumento while screen reads negative redução), automatically switch template!

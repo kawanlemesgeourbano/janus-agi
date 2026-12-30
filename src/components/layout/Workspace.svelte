@@ -1,6 +1,6 @@
 <script lang="ts">
   import Vision from "../../modules/vision/Vision.svelte";
-  import { deactivateVision, visionActive, visionLive } from "../../modules/vision/monitor";
+  import { deactivateVision, formatDivergenceWithVision, visionActive, visionLive } from "../../modules/vision/monitor";
   import {activeCity as visionCity} from "../../app/state";
   import Oficina from "../../modules/oficina/Oficina.svelte";
   import { directText } from '../../models/model.mjs';
@@ -548,15 +548,18 @@
               {#if !$collapsedGroups[g.id]}
                 <div class="group-items animate-fade-up">
                   {#each g.visibleItems as item (item.key)}
+                    {@const view = formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive)}
                     <button
                       type="button"
-                      class="sub-divergence"
-                      aria-label={`${$prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}: ${directText(item.text)}`}
+                      class={['sub-divergence', view.adjusted && 'vision-live-item']}
+                      aria-label={`${$prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}: ${view.text}`}
                       onclick={() => void chooseDivergenceItem(item)}
                     >
                       <span class="sub-number">{g.number}.{itemPosition(g.items, item.key)}</span>
-                      <span class="divergence-text">{directText(item.text)}</span>
-                      <span class="paste-label">{$prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}</span>
+                      <span class="divergence-text">{view.text}</span>
+                      <span class="paste-label">
+                        {view.adjusted ? 'Vision' : $prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}
+                      </span>
                     </button>
                   {/each}
                 </div>

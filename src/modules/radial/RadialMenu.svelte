@@ -5,6 +5,7 @@
   import { agentLabel } from '../../models/interaction-model.mjs';
   import { computeRadialFrame, RADIAL_ICONS, type RadialMode } from './radial';
   import {
+    activeCity,
     compact,
     connectedAgent,
     pickerState,
@@ -17,6 +18,7 @@
     reactMascot,
     updatePrefs
   } from '../../app/state';
+  import { formatDivergenceWithVision, visionActive, visionLive } from '../vision/monitor';
   import {
     closeCategory,
     enterRadialHover,
@@ -49,7 +51,7 @@
     $radialPicker && pageInfo
       ? $pickerState.items.slice(pageInfo.start, pageInfo.end).map((item, offset) => ({
           index: pageInfo!.start + offset,
-          text: directText(item.text)
+          text: formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive).text
         }))
       : []
   );
@@ -332,7 +334,7 @@
 
           <p class="radial-full-text" aria-live="polite">
             {$pickerState.items[$pickerState.index]
-              ? directText($pickerState.items[$pickerState.index].text)
+              ? formatDivergenceWithVision($pickerState.items[$pickerState.index], $activeCity, $visionLive, $visionActive).text
               : 'Nenhuma opção disponível.'}
           </p>
 

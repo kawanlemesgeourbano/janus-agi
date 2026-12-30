@@ -1,7 +1,8 @@
 import {invoke} from '@tauri-apps/api/core'
 import {writable} from 'svelte/store'
+import type { AnchorTemplate } from './tracker'
 export type Box=[number,number,number,number]
-export type Setup={monitor:Box,rects:Box[],auto:boolean}
+export type Setup={monitor:Box,rects:Box[],auto:boolean,anchors?:(AnchorTemplate|null)[],track?:boolean}
 export const visionRequest=writable<string>('')
 export const visionBusy=writable<boolean>(false)
 export const key=(city:string)=>'janus.vision.1.'+city

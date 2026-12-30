@@ -1,9 +1,9 @@
 <script lang="ts">
   import Modal from '../../components/common/Modal.svelte';
   import Button from '../../components/common/Button.svelte';
-  import { directText } from '../../models/model.mjs';
-  import { activeModal, notify, pickerState, prefs, updatePrefs } from '../../app/state';
+  import { activeCity, activeModal, notify, pickerState, prefs, updatePrefs } from '../../app/state';
   import { closeCategory, pickCategoryItem, resizePickerWindow } from '../../app/navigation';
+  import { formatDivergenceWithVision, visionActive, visionLive } from '../vision/monitor';
 
   let open = $derived($activeModal === 'category-picker' && $pickerState.active);
 
@@ -52,7 +52,7 @@
 
     {#if $prefs.showPickerGuidance}
       <div
-        style="max-height:140px;overflow-y:auto;border:1px solid var(--border-card);border-radius:var(--radius-sm);background:#e8ebe4;padding:9px 11px;font-size:11px;line-height:1.6;"
+        style="max-height:140px;overflow-y:auto;border:1px solid var(--border-card);border-radius:var(--radius-sm);background:var(--surface-subtle);padding:9px 11px;font-size:11px;line-height:1.6;"
       >
         {#each $pickerState.note.split('\n').filter((l) => l.trim()) as line, i (i)}
           <p style="margin:0 0 6px;">{line}</p>
@@ -66,17 +66,40 @@
 
     <div class="picker-options" role="listbox" aria-label="Opções da divergência">
       {#each $pickerState.items as item, index (item.key)}
+        {@const view = formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive)}
         <button
           type="button"
-          class="picker-option"
+          class={['picker-option', view.adjusted && 'vision-adjusted']}
           role="option"
           aria-selected={index === $pickerState.index}
           onfocus={() => pickerState.update((s) => ({ ...s, index }))}
           onclick={() => void pickCategoryItem(index)}
         >
-          {directText(item.text)}
+          {#if view.adjusted && view.badge}
+            <span class="vision-picker-pill">{view.badge}</span>
+          {/if}
+          <span>{view.text}</span>
         </button>
       {/each}
     </div>
   </div>
 </Modal>
+
+<style>
+  .picker-option.vision-adjusted {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    border-color: rgba(34, 139, 94, 0.45);
+  }
+
+  .vision-picker-pill {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    background: rgba(34, 139, 94, 0.16);
+    color: var(--success);
+  }
+</style>

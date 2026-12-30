@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {numberBR,consensus,slot,preview,validSelection,defaults,validTemplate} from '../src/modules/vision/logic.mjs'
+import {extractSignedNumberFromText,classifyAreaKind,enhancedAreaSlot} from '../src/modules/vision/vision-utils.mjs'
 test('separa lote e edificação, sinal e valor absoluto',()=>{
  assert.match(preview('-133,96',defaults,0),/lote aferida reduzida 133,96 m²/)
  assert.match(preview('21,88',defaults,1),/edificada aferida com aumento de 21,88 m²/)
@@ -24,4 +25,13 @@ test('limites do monitor e terceira região de referência',()=>{
  assert.ok(validSelection([a,b],80,80))
  assert.ok(validSelection([a,b,c],80,80))
  for(const r of [[a],[a,b,b],[a,a],[a,b,[55,40,55,12]]])assert.ok(!validSelection(r,80,80))
+})
+test('ignora texto Diferença ao extrair números e reconhece Construção mesmo citando lote',()=>{
+ assert.deepEqual(extractSignedNumberFromText('Diferença: -42,50 m²'),{formatted:'-42,50',isZero:false})
+ assert.deepEqual(extractSignedNumberFromText('Diferenca 133.96'),{formatted:'133,96',isZero:false})
+ assert.deepEqual(extractSignedNumberFromText('Dif. - 12,5'),{formatted:'-12,50',isZero:false})
+ assert.deepEqual(extractSignedNumberFromText('Diferença 0,00'),{formatted:'',isZero:true})
+ assert.equal(classifyAreaKind({category:'ÁREA CONSTRUÍDA',text:'O lote possui aumento de área construída de {X} m² em relação à declarada.'}),1)
+ assert.equal(enhancedAreaSlot({category:'ÁREA CONSTRUÍDA',text:'No lote consta área edificada reduzida em {X} m².'}),3)
+ assert.equal(enhancedAreaSlot({category:'ÁREA DO LOTE',text:'Área do lote aferida com acréscimo de {X} m².'}),0)
 })

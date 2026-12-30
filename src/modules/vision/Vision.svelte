@@ -15,6 +15,7 @@
     loadCityVisionTemplates,
     saveCityVisionTemplates,
     setManualVisionValue,
+    setVisionTrackingEnabled,
     visionActive,
     visionLive,
     visionSetup
@@ -182,7 +183,7 @@
     notify(
       isDemo
         ? 'Vision ativado com a imagem de teste.'
-        : 'Cantos salvos! O Vision permanecerá lendo em tempo real até você desativar.'
+        : 'Lote e Construção salvos! O Vision permanecerá lendo em tempo real até você desativar.'
     );
   }
 
@@ -203,7 +204,7 @@
     }
     await activateVision();
     reactMascot('proud', 'connected');
-    notify('Vision ativo em tempo real! Ao copiar divergências de área, os valores serão ajustados automaticamente.');
+    notify('Vision ativo em tempo real! Divergências de Lote e Construção serão ajustadas automaticamente.');
   }
 
   function liveOutput(kind: 0 | 1): string {
@@ -258,7 +259,7 @@
           </span>
         </div>
         {#if $prefs.showHelp}
-          <small>Lê os cantos de Lote e Construção continuamente e ajusta as divergências copiadas.</small>
+          <small>Lê Lote e Construção continuamente e ajusta as divergências em tempo real.</small>
         {/if}
       </div>
     </div>
@@ -283,7 +284,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" />
       </svg>
-      <span>{$visionSetup ? 'Alterar cantos na tela' : 'Selecionar cantos na tela'}</span>
+      <span>{$visionSetup ? 'Alterar seleção na tela' : 'Selecionar na tela'}</span>
     </button>
 
     <button
@@ -296,13 +297,22 @@
     </button>
 
     {#if $visionSetup}
+      <label class="tracker-toggle" title="Procura automaticamente onde foi parar a Diferença caso a tela role ou mude de posição">
+        <input
+          type="checkbox"
+          checked={$visionSetup.track !== false}
+          onchange={(e) => setVisionTrackingEnabled((e.currentTarget as HTMLInputElement).checked)}
+        />
+        <span>Tracker automático</span>
+      </label>
+
       <button
         type="button"
         class="tool-btn ghost-danger"
         disabled={calibrating || $visionBusy}
         onclick={() => clearVisionSetup(city.id)}
       >
-        <span>Limpar cantos</span>
+        <span>Limpar seleção</span>
       </button>
     {/if}
 
@@ -330,13 +340,17 @@
       {@const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue}
       {@const isZero = kind === 0 ? $visionLive.lotZero : $visionLive.builtZero}
       {@const shot = kind === 0 ? $visionLive.lotShot : $visionLive.builtShot}
+      {@const tracked = kind === 0 ? $visionLive.lotTracked : $visionLive.builtTracked}
       {@const num = numberBR(val)}
       {@const textOut = liveOutput(kind as 0 | 1)}
       <article class={['vision-live-card', $visionActive && 'monitoring']}>
         <div class="card-head">
           <div class="card-title-group">
             <span class={['corner-tag', kind === 0 ? 'lot' : 'built']}>{kind + 1}</span>
-            <strong>{kind === 0 ? 'Canto do Lote' : 'Canto da Construção'}</strong>
+            <strong>{names[kind]}</strong>
+            {#if tracked}
+              <span class="delta-badge zero">Rastreado</span>
+            {/if}
           </div>
           {#if num !== null}
             <span class={['delta-badge', num > 0 ? 'plus' : 'minus']}>
@@ -355,8 +369,8 @@
           <div class="crop-placeholder">
             <span>
               {$visionSetup
-                ? 'Ative o Vision para iniciar a leitura contínua deste canto.'
-                : 'Nenhum canto da tela selecionado.'}
+                ? 'Ative o Vision para iniciar a leitura contínua.'
+                : 'Nenhuma área selecionada na tela.'}
             </span>
           </div>
         {/if}
@@ -381,7 +395,7 @@
             <p class="preview-muted">Leitura 0,00 m² — sem divergência de área.</p>
           {:else}
             <p class="preview-muted">
-              Assim que um valor diferente de zero aparecer no canto selecionado, a divergência será montada automaticamente.
+              Assim que um valor diferente de zero aparecer na tela, a divergência será montada automaticamente.
             </p>
           {/if}
         </div>
@@ -431,16 +445,16 @@
     <div>
       <strong>
         {rects.length === 0
-          ? 'Passo 1 de 2 · Selecione o canto do Lote'
+          ? 'Passo 1 de 2 · Selecione Lote'
           : rects.length === 1
-            ? 'Passo 2 de 2 · Selecione o canto da Construção'
-            : 'Cantos selecionados · Pronto para ativar'}
+            ? 'Passo 2 de 2 · Selecione Construção'
+            : 'Áreas selecionadas · Pronto para ativar'}
       </strong>
       <p class="dialog-sub">
-        Arraste um retângulo ao redor do valor de diferença (incluindo o sinal de menos, quando houver).
+        Arraste um retângulo ao redor do valor de Diferença (mesmo que pegue um pedaço do texto, o Vision foca nos números).
       </p>
     </div>
-    <button type="button" class="close-dialog" aria-label="Fechar seleção de cantos" onclick={closeCalibration}>×</button>
+    <button type="button" class="close-dialog" aria-label="Fechar seleção" onclick={closeCalibration}>×</button>
   </div>
 
   <div class="vision-toolbar" style="margin:6px 0;">
@@ -455,7 +469,7 @@
         draw();
       }}
     >
-      Desfazer canto
+      Desfazer
     </button>
     <button type="button" class="tool-btn" onclick={closeCalibration}>Cancelar</button>
     <button
@@ -464,7 +478,7 @@
       disabled={rects.length !== 2 || !validSelection(rects, bounds[2], bounds[3])}
       onclick={() => void confirmCalibration()}
     >
-      {demoCapture ? 'Ativar com esta imagem' : 'Salvar cantos e ativar'}
+      {demoCapture ? 'Ativar com esta imagem' : 'Salvar e ativar'}
     </button>
   </div>
 
@@ -662,6 +676,26 @@
     align-items: center;
     gap: 7px;
     flex-wrap: wrap;
+  }
+
+  .tracker-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card-strong);
+    color: var(--ink-primary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .tracker-toggle input {
+    accent-color: var(--accent);
+    margin: 0;
   }
 
   .status-msg {
