@@ -1,6 +1,7 @@
 <script lang="ts">
  import {onMount} from 'svelte'
  import {tauriService} from '../../services/tauri'
+ import {showPage} from '../../app/navigation'
  import {audit,batches} from './check.mjs'
  import {search,validate,storage} from './guide.mjs'
  type Card={source:string,ref:string,title:string,text:string,images:string[]}
@@ -45,8 +46,9 @@
 </script>
 <div class="desk">
  <div class="bar">
-  <button class={{chosen:!guide}} onclick={()=>{guide=false;msg='';limit=30}}>Janus Check</button>
-  <button class={{chosen:guide}} onclick={()=>{guide=true;msg='';limit=30}}>Guias e exemplos</button>
+  <button type="button" onclick={()=>showPage('divergences')}>← Voltar</button>
+  <button type="button" class={{chosen:!guide}} onclick={()=>{guide=false;msg='';limit=30}}>Janus Check</button>
+  <button type="button" class={{chosen:guide}} onclick={()=>{guide=true;msg='';limit=30}}>Guias e exemplos</button>
  </div>
  <div class="scroll">
  {#if guide}

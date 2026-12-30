@@ -31,6 +31,7 @@
     radialShown
   } from './state';
   import { bindNavigationRoot, enterRadialHover, leaveRadialHover, setCompact } from './navigation';
+  import { visionBusy } from '../modules/vision/screen';
   import { tauriService, type JanusAiConfig } from '../services/tauri';
 
   let {
@@ -114,7 +115,11 @@
       !$chatOpen &&
       !$pickerState.active &&
       !$activeModal &&
-      !$maximized
+      !$maximized &&
+      !$visionBusy &&
+      $activePage !== 'vision' &&
+      $activePage !== 'oficina' &&
+      $activePage !== 'plugins'
     ) {
       foldTimer = window.setTimeout(() => void setCompact(true), 180);
     }

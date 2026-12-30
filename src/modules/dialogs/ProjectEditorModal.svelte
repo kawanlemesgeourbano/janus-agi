@@ -40,10 +40,20 @@
   let readProgress = $state('');
   let importError = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
+  let quickShortcutMode = $state<'default' | 'custom'>('default');
+  let selectedShortcutCategories = $state<string[]>([]);
 
   let noteCategories = $derived([
     ...new Set(draftItems.filter((i) => i.include).map((i) => i.category.trim()).filter(Boolean))
   ]);
+
+  function toggleQuickShortcutCategory(cat: string) {
+    if (selectedShortcutCategories.includes(cat)) {
+      selectedShortcutCategories = selectedShortcutCategories.filter((c) => c !== cat);
+    } else if (selectedShortcutCategories.length < 10) {
+      selectedShortcutCategories = [...selectedShortcutCategories, cat];
+    }
+  }
 
   $effect(() => {
     if (open) {
@@ -53,8 +63,8 @@
       cityName = current?.name || '';
       projectSource = current?.source || 'Cadastro manual';
       currentSourceNote = current
-        ? `Base atual: ${current.source}. Para substituir, selecione outro PDF abaixo.`
-        : 'Você pode começar pelo PDF ou cadastrar os dados manualmente.';
+        ? `Base atual: ${current.source}.`
+        : '';
       draftItems = current ? current.items.map((i) => ({ ...i, include: true })) : [];
       draftGuidance = structuredClone(
         current
@@ -66,6 +76,8 @@
       pdfFailed = false;
       readProgress = '';
       importError = '';
+      quickShortcutMode = 'default';
+      selectedShortcutCategories = [];
       if (fileInput) fileInput.value = '';
     }
   });
@@ -93,7 +105,11 @@
       draftItems = (parseDivergencePages(pages) as Omit<DraftItem, 'include'>[]).map((i) => ({ ...i, include: true }));
       draftGuidance = parseGuidance(pages) as Guidance;
       draftDocumentText = pages.join('\n\n').slice(0, 500000);
-      readProgress = `${pages.length} página(s) lida(s) localmente. Revise os textos abaixo.`;
+      quickShortcutMode = 'default';
+      selectedShortcutCategories = [
+        ...new Set(draftItems.map((i) => i.category.trim()).filter(Boolean))
+      ].slice(0, 10);
+      readProgress = `${pages.length} página(s) lida(s). Revise abaixo.`;
       if (!draftItems.length) {
         importError =
           'Não reconheci um projeto com divergências numeradas. Consulte o texto extraído e adicione as divergências manualmente.';
@@ -123,6 +139,8 @@
     draftItems = [];
     projectSource = 'Cadastro manual';
     draftGuidance = { parameters: parameterTitles.map((title: string) => ({ title, text: '' })), notes: {} };
+    quickShortcutMode = 'default';
+    selectedShortcutCategories = [];
     importError = '';
     readProgress = 'Cadastro manual selecionado.';
     if (fileInput) fileInput.value = '';
@@ -182,6 +200,20 @@
       return;
     }
 
+    // Reorder items so user-selected quick-shortcut categories receive slots 1..10 (keys 1..9, 0)
+    let orderedIncluded = included;
+    if (quickShortcutMode === 'custom' && selectedShortcutCategories.length > 0) {
+      const validSet = new Set(noteCategories);
+      const priority = selectedShortcutCategories.filter((c) => validSet.has(c)).slice(0, 10);
+      const prioritySet = new Set(priority);
+      const prioritized: DraftItem[] = [];
+      for (const cat of priority) {
+        prioritized.push(...included.filter((i) => i.category.trim() === cat));
+      }
+      const rest = included.filter((i) => !prioritySet.has(i.category.trim()));
+      orderedIncluded = [...prioritized, ...rest];
+    }
+
     const plainGuidance = $state.snapshot(draftGuidance);
     const id =
       editingId ||
@@ -193,7 +225,7 @@
       id,
       name,
       source: projectSource.trim() || 'Cadastro manual',
-      items: included.map((i, idx) => ({
+      items: orderedIncluded.map((i, idx) => ({
         key: 'custom-' + idx,
         category: i.category.trim(),
         text: i.text.trim()
@@ -221,6 +253,9 @@
     updatePrefs((p) => {
       p.customCities = [...p.customCities.filter((c) => c.id !== entry.id), entry];
       p.city = entry.id;
+      if (quickShortcutMode === 'custom') {
+        delete p.bindings[entry.id];
+      }
     });
 
     resetProjectFilters();
@@ -304,6 +339,59 @@
     <Button variant="secondary" disabled={pdfBusy} onclick={resetManual}>Começar sem PDF</Button>
   </div>
 
+  {#if noteCategories.length > 0}
+    <div class="quick-shortcuts-box">
+      <div class="quick-shortcuts-head">
+        <span class="field-label" style="margin:0;">ATALHOS RÁPIDOS (1 A 0)</span>
+        <div class="quick-mode-tabs">
+          <button
+            type="button"
+            class={[quickShortcutMode === 'default' && 'active']}
+            onclick={() => {
+              quickShortcutMode = 'default';
+            }}
+          >
+            Padrão (10 primeiras)
+          </button>
+          <button
+            type="button"
+            class={[quickShortcutMode === 'custom' && 'active']}
+            onclick={() => {
+              quickShortcutMode = 'custom';
+              if (!selectedShortcutCategories.length) {
+                selectedShortcutCategories = noteCategories.slice(0, 10);
+              }
+            }}
+          >
+            Escolher ({selectedShortcutCategories.length}/10)
+          </button>
+        </div>
+      </div>
+
+      {#if quickShortcutMode === 'custom'}
+        <div class="quick-shortcuts-list">
+          {#each noteCategories as cat (cat)}
+            {@const pos = selectedShortcutCategories.indexOf(cat)}
+            {@const checked = pos >= 0}
+            {@const slotKey = pos === 9 ? '0' : pos >= 0 ? String(pos + 1) : ''}
+            <label class={['quick-shortcut-item', checked && 'selected']}>
+              <input
+                type="checkbox"
+                {checked}
+                disabled={!checked && selectedShortcutCategories.length >= 10}
+                onchange={() => toggleQuickShortcutCategory(cat)}
+              />
+              <span class="quick-shortcut-name">{cat}</span>
+              {#if slotKey}
+                <kbd class="quick-shortcut-key">{slotKey}</kbd>
+              {/if}
+            </label>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <details class="editor-guidance">
     <summary>Editar parâmetros ({draftGuidance.parameters.length})</summary>
     {#each draftGuidance.parameters as section, index (index)}
@@ -359,3 +447,85 @@
     </Button>
   </div>
 </Modal>
+
+<style>
+  .quick-shortcuts-box {
+    margin-top: 10px;
+    padding: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-card);
+  }
+
+  .quick-shortcuts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .quick-mode-tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--surface-muted);
+    padding: 2px;
+    border-radius: var(--radius-xs);
+  }
+
+  .quick-mode-tabs button {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+  }
+
+  .quick-mode-tabs button.active {
+    background: var(--surface-card-strong);
+    color: var(--accent);
+  }
+
+  .quick-shortcuts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+    max-height: 170px;
+    overflow-y: auto;
+  }
+
+  .quick-shortcut-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-card-strong);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .quick-shortcut-item.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .quick-shortcut-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .quick-shortcut-key {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+</style>

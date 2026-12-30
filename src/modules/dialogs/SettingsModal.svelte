@@ -106,8 +106,10 @@
   let agentTemperature = $state('0.2');
   let agentMaxTokens = $state('2048');
   let confirmReset = $state(false);
+  let showSavedSlots = $state(false);
 
   let open = $derived($activeModal === 'settings');
+  let isSavedSlotAnchor = $derived($prefs.anchor.startsWith('slot-'));
   let currentSectorLabel = $derived(
     SECTORS.find((s) => s.id === ($authUser?.adminSector || $prefs.sector || 'producao'))?.label ?? 'Produção'
   );
@@ -118,6 +120,7 @@
   $effect(() => {
     if (open) {
       confirmReset = false;
+      showSavedSlots = $prefs.anchor.startsWith('slot-');
       const cfg = $connectedAgent ?? {
         provider: 'gemini',
         baseUrl: PROVIDER_DEFAULTS.gemini,
@@ -152,7 +155,7 @@
   }
 
   function handleSectionKeydown(e: KeyboardEvent, current: SettingsSection) {
-    const visible: SettingsSection[] = ['general', 'personalization', 'appearance', 'window', 'shortcuts', 'agent'];
+    const visible: SettingsSection[] = ['general', 'personalization', 'appearance', 'shortcuts', 'agent'];
     const idx = visible.indexOf(current);
     let next = idx;
     if (e.key === 'ArrowRight') next = (idx + 1) % visible.length;
@@ -264,9 +267,8 @@
         ['general', 'Geral'],
         ['personalization', 'Personalização'],
         ['appearance', 'Aparência'],
-        ['window', 'Janela'],
         ['shortcuts', 'Atalhos'],
-        ['agent', $connectedAgent ? agentLabel($connectedAgent) : 'Agente IA']
+        ['agent', 'Agente']
       ] as [id, label] (id)}
         <button
           id={`settings-${id}-tab`}
@@ -339,6 +341,104 @@
         <div class="sector-readonly-row" role="status">
           <span class="field-label" style="margin:0;">SETOR</span>
           <strong class="sector-readonly-value">{currentSectorLabel}</strong>
+        </div>
+      </Card>
+
+      <Card title="Janela">
+        <div class="anchor-mode-grid anchor-mode-grid-3">
+          <button
+            type="button"
+            class={['anchor-mode-btn', $prefs.anchor === 'custom' && !showSavedSlots && 'active']}
+            onclick={() => {
+              showSavedSlots = false;
+              void handleAnchorChange('custom');
+            }}
+          >
+            <strong>Onde eu deixar</strong>
+          </button>
+          <button
+            type="button"
+            class={['anchor-mode-btn', $prefs.anchor === 'top-center' && !showSavedSlots && 'active']}
+            onclick={() => {
+              showSavedSlots = false;
+              void handleAnchorChange('top-center');
+            }}
+          >
+            <strong>Topo central</strong>
+          </button>
+          <button
+            type="button"
+            class={['anchor-mode-btn', (showSavedSlots || isSavedSlotAnchor) && 'active']}
+            onclick={() => {
+              showSavedSlots = true;
+            }}
+          >
+            <strong>Posição salva</strong>
+          </button>
+        </div>
+
+        {#if showSavedSlots || isSavedSlotAnchor}
+          <div class="slots-list" style="margin-top:8px;">
+            {#each [0, 1, 2] as idx (idx)}
+              <div class={['slot-row', $prefs.anchor === `slot-${idx + 1}` && 'active']}>
+                <div class="slot-info">
+                  <strong>Slot {idx + 1}</strong>
+                  <span>{$prefs.positionSlots[idx] ? 'Salvo' : 'Vazio'}</span>
+                </div>
+                <div class="slot-actions">
+                  <Button
+                    variant="secondary"
+                    style="width:auto;padding:5px 9px;font-size:11px;"
+                    onclick={() => void savePositionSlot(idx as 0 | 1 | 2)}
+                  >
+                    Salvar
+                  </Button>
+                  {#if $prefs.positionSlots[idx]}
+                    <Button
+                      variant={$prefs.anchor === `slot-${idx + 1}` ? 'primary' : 'secondary'}
+                      style="width:auto;padding:5px 9px;font-size:11px;"
+                      onclick={() => void usePositionSlot(idx as 0 | 1 | 2)}
+                    >
+                      {$prefs.anchor === `slot-${idx + 1}` ? 'Ativo' : 'Usar'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      style="width:auto;padding:5px 7px;font-size:11px;"
+                      aria-label={`Limpar Slot ${idx + 1}`}
+                      onclick={() => clearPositionSlot(idx as 0 | 1 | 2)}
+                    >
+                      ×
+                    </Button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div style="margin-top:8px;">
+          <label class="toggle">
+            <span><strong>Fixar painel</strong></span>
+            <input
+              type="checkbox"
+              checked={$prefs.pinned}
+              onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
+          <label class="toggle">
+            <span><strong>Recolher automaticamente</strong></span>
+            <input
+              type="checkbox"
+              checked={$prefs.hover}
+              onchange={(e) => {
+                const checked = (e.currentTarget as HTMLInputElement).checked;
+                updatePrefs((p) => {
+                  p.hover = checked;
+                });
+                if (!checked && !$radialShown) void setCompact(false);
+              }}
+            />
+          </label>
         </div>
       </Card>
 
@@ -476,12 +576,9 @@
         </label>
       </Card>
     {:else if $settingsSection === 'appearance'}
-      <Card title="Tema e formato">
+      <Card title="Visual">
         <label class="toggle">
-          <span>
-            <strong>Tema escuro</strong>
-            <small>Alterna entre o tema claro suave e o tema escuro.</small>
-          </span>
+          <span><strong>Tema escuro</strong></span>
           <input
             id="settings-dark-toggle"
             type="checkbox"
@@ -490,10 +587,7 @@
           />
         </label>
         <label class="toggle">
-          <span>
-            <strong>Cantos arredondados</strong>
-            <small>Desative para usar cantos quadrados retos.</small>
-          </span>
+          <span><strong>Cantos arredondados</strong></span>
           <input
             id="rounded-corners-toggle"
             type="checkbox"
@@ -501,29 +595,15 @@
             onchange={(e) => setCornerMode((e.currentTarget as HTMLInputElement).checked ? 'rounded' : 'square')}
           />
         </label>
-        <label class="toggle">
-          <span>
-            <strong>Transparência inteligente</strong>
-            <small>Fundo discreto e textos sempre legíveis.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.smartTransparency}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.smartTransparency = (e.currentTarget as HTMLInputElement).checked;
-              })}
-          />
-        </label>
 
-        <label class="range-label" for="opacity" style="display:flex;justify-content:space-between;font-size:11px;margin-top:12px;">
-          <span>Opacidade do painel</span>
+        <label class="range-label" for="opacity" style="display:flex;justify-content:space-between;font-size:11px;margin-top:10px;">
+          <span>Opacidade</span>
           <output>{$prefs.opacity}%</output>
         </label>
         <input
           id="opacity"
           type="range"
-          min="0"
+          min="25"
           max="100"
           value={$prefs.opacity}
           oninput={(e) =>
@@ -535,30 +615,9 @@
             )}
           onchange={() => void savePrefs()}
         />
-
-        <label class="range-label" for="divergenceOpacity" style="display:flex;justify-content:space-between;font-size:11px;margin-top:8px;">
-          <span>Opacidade dos conteúdos</span>
-          <output>{$prefs.divergenceOpacity}%</output>
-        </label>
-        <input
-          id="divergenceOpacity"
-          type="range"
-          min="0"
-          max="100"
-          value={$prefs.divergenceOpacity}
-          oninput={(e) =>
-            updatePrefs(
-              (p) => {
-                p.divergenceOpacity = Number((e.currentTarget as HTMLInputElement).value);
-              },
-              false
-            )}
-          onchange={() => void savePrefs()}
-        />
       </Card>
 
       <Card title="Fontes">
-        <label class="field-label" style="margin-top:2px;" for="settings-font-preset">FONTE BASE DA INTERFACE</label>
         <select
           id="settings-font-preset"
           aria-label="Fonte da interface"
@@ -570,113 +629,14 @@
           {/each}
         </select>
 
-        <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+        <div style="margin-top:10px;">
           <FontsPanel {onSelectFont} {onRestoreFont} />
         </div>
-      </Card>
-    {:else if $settingsSection === 'window'}
-      <Card
-        title="Posição da tela e do Janus"
-        description="Escolha deixar onde largar, fixar no topo centralizado ou salvar até 3 posições favoritas."
-      >
-        <div class="anchor-mode-grid">
-          <button
-            type="button"
-            class={['anchor-mode-btn', $prefs.anchor === 'custom' && 'active']}
-            onclick={() => void handleAnchorChange('custom')}
-          >
-            <strong>Onde eu deixar</strong>
-            <span>Posição livre atual</span>
-          </button>
-          <button
-            type="button"
-            class={['anchor-mode-btn', $prefs.anchor === 'top-center' && 'active']}
-            onclick={() => void handleAnchorChange('top-center')}
-          >
-            <strong>Em cima centralizado</strong>
-            <span>Topo central da tela</span>
-          </button>
-        </div>
-
-        <span class="field-label" style="margin-top:12px;">3 SLOTS DE POSIÇÃO SALVA</span>
-        <div class="slots-list">
-          {#each [0, 1, 2] as idx (idx)}
-            {@const slotKey = `slot-${idx + 1}`}
-            {@const point = $prefs.positionSlots[idx]}
-            {@const active = $prefs.anchor === slotKey}
-            <div class={['slot-row', active && 'active']}>
-              <div class="slot-info">
-                <strong>Slot {idx + 1}</strong>
-                <span>{point ? `Salvo (${point.x}, ${point.y})` : 'Vazio'}</span>
-              </div>
-              <div class="slot-actions">
-                <Button
-                  variant="secondary"
-                  style="width:auto;padding:5px 9px;font-size:11px;"
-                  onclick={() => void savePositionSlot(idx as 0 | 1 | 2)}
-                >
-                  Salvar atual
-                </Button>
-                {#if point}
-                  <Button
-                    variant={active ? 'primary' : 'secondary'}
-                    style="width:auto;padding:5px 9px;font-size:11px;"
-                    onclick={() => void usePositionSlot(idx as 0 | 1 | 2)}
-                  >
-                    {active ? 'Ativo' : 'Usar'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    style="width:auto;padding:5px 7px;font-size:11px;"
-                    aria-label={`Limpar Slot ${idx + 1}`}
-                    onclick={() => clearPositionSlot(idx as 0 | 1 | 2)}
-                  >
-                    ×
-                  </Button>
-                {/if}
-              </div>
-            </div>
-          {/each}
-        </div>
-      </Card>
-
-      <Card title="Comportamento">
-        <label class="toggle">
-          <span>
-            <strong>Fixar painel</strong>
-            <small>Manter sobre as outras janelas.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.pinned}
-            onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Recolher automaticamente</strong>
-            <small>Voltar à barra compacta ao sair com o mouse. Desative para manter aberto.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.hover}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.hover = checked;
-              });
-              if (!checked && !$radialShown) void setCompact(false);
-            }}
-          />
-        </label>
       </Card>
     {:else if $settingsSection === 'shortcuts'}
       <Card title="Teclado">
         <label class="toggle">
-          <span>
-            <strong>Atalhos globais</strong>
-            <small>{tauriService.isNative ? 'Usar mesmo em outro programa.' : 'Disponíveis no aplicativo Windows.'}</small>
-          </span>
+          <span><strong>Atalhos globais</strong></span>
           <input
             type="checkbox"
             checked={$prefs.shortcuts}
@@ -690,7 +650,7 @@
           />
         </label>
 
-        <label class="field-label" for="prefix">COMBINAÇÃO DAS CATEGORIAS</label>
+        <label class="field-label" for="prefix">COMBINAÇÃO</label>
         <select
           id="prefix"
           value={$prefs.prefix}
@@ -706,10 +666,6 @@
           <option value="Alt+Shift">Alt + Shift</option>
         </select>
 
-        <p class="small">
-          1 a 9 abre as categorias 1 a 9; 0 abre a categoria 10. Clique no atalho de um grupo para personalizar.
-        </p>
-
         <dl class="shortcut-reference">
           <div><dt>Painel</dt><dd>Ctrl + Shift + D</dd></div>
           <div><dt>Chat</dt><dd>Ctrl + Shift + Espaço</dd></div>
@@ -723,10 +679,7 @@
 
       <Card title="Menu de seleção">
         <label class="toggle">
-          <span>
-            <strong>Mostrar orientações nos atalhos</strong>
-            <small>Exibir as instruções abaixo do título ao abrir uma categoria pelo teclado.</small>
-          </span>
+          <span><strong>Orientações nos atalhos</strong></span>
           <input
             type="checkbox"
             checked={$prefs.showPickerGuidance}
@@ -738,10 +691,7 @@
         </label>
       </Card>
     {:else if $settingsSection === 'agent'}
-      <Card
-        title="Seu agente IA"
-        description="Opcional. Escolha o formato da API, informe o modelo e confirme para testar a conexão."
-      >
+      <Card title="Agente">
         <label class="field-label" for="agent-provider">PROVEDOR / FORMATO</label>
         <select
           id="agent-provider"
@@ -853,12 +803,9 @@
         <p class="small" role="status">{$aiStatusMessage}</p>
       </Card>
 
-      <Card title="Recepção do Janus">
+      <Card title="Recepção">
         <label class="toggle">
-          <span>
-            <strong>Recepção criativa com IA</strong>
-            <small>O agente cria uma frase breve conforme o horário (máx. 1 consulta por hora).</small>
-          </span>
+          <span><strong>Recepção criativa com IA</strong></span>
           <input
             type="checkbox"
             checked={$prefs.autoGreeting}
@@ -868,12 +815,6 @@
               })}
           />
         </label>
-      </Card>
-
-      <Card title="Seus dados" muted>
-        <p class="small" style="margin:0;">
-          A conexão e a chave ficam protegidas pelo Gerenciador de Credenciais do Windows. A cópia e os parâmetros continuam disponíveis sem IA.
-        </p>
       </Card>
     {/if}
   </div>
@@ -966,6 +907,18 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-top: 6px;
+  }
+
+  .anchor-mode-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .anchor-mode-grid-3 .anchor-mode-btn {
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 8px 6px;
   }
 
   .anchor-mode-btn {

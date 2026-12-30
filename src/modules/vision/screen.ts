@@ -3,6 +3,7 @@ import {writable} from 'svelte/store'
 export type Box=[number,number,number,number]
 export type Setup={monitor:Box,rects:Box[],auto:boolean}
 export const visionRequest=writable<string>('')
+export const visionBusy=writable<boolean>(false)
 export const key=(city:string)=>'janus.vision.1.'+city
 export function getSetup(city:string):Setup|undefined{
  try{return JSON.parse(localStorage.getItem(key(city))||'null')??undefined}catch{return undefined}

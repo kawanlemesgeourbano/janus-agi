@@ -57,19 +57,21 @@ export const shortcutText = s => s ? s.replace('Control','Ctrl').replace('Space'
 // reviewed before activation. Document content is data, never executable commands.
 export function parseDivergencePages(pages) {
   const items=[];let category='',buffer='',bufferPage=1,notes=false;
-  const flush=()=>{if(buffer.trim().length>=8)items.push({key:`pdf-${items.length+1}`,category,text:buffer.trim().replace(/00,00(?=\s*m[²2])/g,'{X}').replace(/\blotes? A e B\b/g,m=>m.replace('A e B','{A e B}')).replace(/\blote A\b/g,'lote {A}'),page:bufferPage});buffer='';};
+  const cleanLine=s=>s.trim().replace(/^[\uF0B7\uF0D8•●▪]\s*/,'').replace(/\s+/g,' ').replace(/\bm\s+²/gi,'m²').replace(/\b1\s+0%/g,'10%');
+  const flush=()=>{if(buffer.trim().length>=8)items.push({key:`pdf-${items.length+1}`,category:category.trim(),text:buffer.trim().replace(/00,00(?=\s*m[²2])/g,'{X}').replace(/\blotes? A e B\b/g,m=>m.replace('A e B','{A e B}')).replace(/\blote A\b/g,'lote {A}'),page:bufferPage});buffer='';};
   for(const [pageIndex,page] of pages.entries()) {
     for(const raw of page.split('\n')) {
-      const line=raw.trim().replace(/\s+/g,' ');if(!line)continue;
+      const line=cleanLine(raw);if(!line)continue;
+      if(/^P[ÁA]GINA\s+\d+(?:\s+DE\s+\d+)?$/i.test(line)||/^\d+\s*\/\s*\d+$/.test(line))continue;
       const heading=line.match(/^\d{1,2}\s*[.)–-]\s*(.{3,100})$/);
-      if(heading && heading[1]===heading[1].toLocaleUpperCase('pt-BR') && /[A-ZÀ-Ý]/.test(heading[1])) {flush();category=heading[1];notes=false;continue;}
+      if(heading && heading[1]===heading[1].toLocaleUpperCase('pt-BR') && /[A-ZÀ-Ý]/.test(heading[1])) {flush();category=heading[1].trim();notes=false;continue;}
       if(!category || /^\d+$/.test(line))continue;
       if(/^(?:aten[cç][aã]o|observa[cç][aã]o)/.test(normalize(line))) {flush();notes='warning';continue;}
-      if(/^(?:no vincular|par[aâ]metros|[➢])|^[-–]\s/.test(normalize(line))) {flush();notes='actions';continue;}
+      if(/^(?:no vincular|par[aâ]metros|crit[eé]rios para|[➢])|^[-–]\s/.test(normalize(line))) {flush();notes='actions';continue;}
       if(notes==='actions')continue;
-      if(notes==='warning') {if(/^(?:Área|O lote|A edificação|Não consta|Construção|Possível|Possivelmente|Divergência)/.test(line))notes=false;else continue;}
-      if(!buffer && /^[A-ZÀ-Ý\s/()]{3,}$/.test(line)){category+=' '+line;continue;}
-      const starts=/^(?:Área|O lote|A edificação|Não consta|Não foi possível|Não é possível|Construção|Possível|Possivelmente|Divergência|Verificar|Devido|Através|Trecho|Impossível|Há |De acordo|Na foto|Seguindo)/.test(line);
+      if(notes==='warning') {if(/^(?:Área|O lote|A edificação|Não consta|Não foi possível|Não é possível|Construção|Possível|Possivelmente|Divergência|Verificar|Imóvel|Edificação|Lote|Cadastro)/.test(line))notes=false;else continue;}
+      if(!buffer && /^[A-ZÀ-Ý0-9\s/()–-]{3,}$/.test(line) && /[A-ZÀ-Ý]/.test(line) && line.length<=70){category+=' '+line;continue;}
+      const starts=/^(?:Área|O lote|A edificação|Não consta|Não foi possível|Não é possível|Construção|Possível|Possivelmente|Divergência|Verificar|Devido|Através|Trecho|Impossível|Há |De acordo|Na foto|Seguindo|Imóvel|Edificação|Lote |Cadastro)/.test(line);
       if(buffer && (/[.!?]$/.test(buffer)||starts))flush();
       if(!buffer)bufferPage=pageIndex+1;
       buffer+=(buffer?' ':'')+line;

@@ -43,7 +43,7 @@ export type PositionPoint = { x: number; y: number };
 export type PositionSlots = [PositionPoint | null, PositionPoint | null, PositionPoint | null];
 
 export type PageId = 'vision' | 'oficina' | 'divergences' | 'parameters' | 'plugins' | `module:${string}`;
-export type SettingsSection = 'general' | 'personalization' | 'appearance' | 'window' | 'shortcuts' | 'agent';
+export type SettingsSection = 'general' | 'personalization' | 'appearance' | 'shortcuts' | 'agent';
 export type ActiveModal =
   | null
   | 'settings'
