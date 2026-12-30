@@ -2,8 +2,9 @@
   import { onMount, tick } from 'svelte';
   import type { City } from '../../app/config';
   import { tauriService } from '../../services/tauri';
-  import { copyOrPasteText, notify, prefs, reactMascot } from '../../app/state';
-  import { setCompact, showPage } from '../../app/navigation';
+  import { logEvent } from '../../services/logger';
+  import { copyOrPasteText, maximized, notify, prefs, reactMascot } from '../../app/state';
+  import { dockWindow, setCompact, showPage } from '../../app/navigation';
   import { capture, visionBusy, type Box } from './screen';
   import { labels, names, numberBR, preview, validSelection, validTemplate } from './logic.mjs';
   import {
@@ -27,16 +28,20 @@
   let custom = $state<string[]>([]);
   let calibrating = $state(false);
   let demoCapture = $state(false);
+  let countdownSeconds = $state(0);
   let countdownMsg = $state('');
   let rects = $state<Box[]>([]);
   let bounds = $state<Box>([0, 0, 0, 0]);
   let source: HTMLCanvasElement | undefined;
   let modal: HTMLDialogElement | undefined = $state();
+  let stageEl: HTMLDivElement | undefined = $state();
   let board: HTMLCanvasElement | undefined = $state();
   let fileInput: HTMLInputElement | undefined = $state();
   let zoom = $state(1);
+  let fitZoom = $state(1);
   let drag: number[] | undefined;
   let mounted = true;
+  let wasMaximizedBeforeCalib: boolean | null = null;
 
   $effect(() => {
     const loaded = loadCityVisionTemplates(city);
@@ -54,11 +59,24 @@
     drag = undefined;
   }
 
+  async function restoreWindowAfterCalibration() {
+    if (!tauriService.isNative || wasMaximizedBeforeCalib === null) return;
+    const shouldStayMaximized = wasMaximizedBeforeCalib;
+    wasMaximizedBeforeCalib = null;
+    if (!shouldStayMaximized) {
+      await tauriService.setMaximized(false).catch(() => {});
+      maximized.set(false);
+      await dockWindow(false).catch(() => {});
+    }
+  }
+
   function closeCalibration() {
     if (modal?.open) modal.close();
     resetBoard();
     calibrating = false;
+    countdownSeconds = 0;
     visionBusy.set(false);
+    void restoreWindowAfterCalibration();
   }
 
   function draw(temp?: Box) {
@@ -67,21 +85,38 @@
     ctx.drawImage(source, 0, 0);
     const list = [...rects, ...(temp ? [temp] : [])];
     for (const [i, r] of list.entries()) {
-      const color = i === 0 ? '#0084b4' : '#d95b16';
+      const color = i === 0 ? '#0284c7' : '#ea580c';
+      const fill = i === 0 ? 'rgba(2, 132, 199, 0.18)' : 'rgba(234, 88, 12, 0.18)';
       ctx.save();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(2, Math.round(2 / Math.max(0.4, zoom)));
       ctx.strokeStyle = color;
-      ctx.fillStyle = i === 0 ? 'rgba(0, 132, 180, 0.14)' : 'rgba(217, 91, 22, 0.14)';
+      ctx.fillStyle = fill;
       ctx.fillRect(...r);
       ctx.strokeRect(...r);
-      const tag = i === 0 ? '1 · Lote' : '2 · Construção';
-      ctx.font = 'bold 12px sans-serif';
-      const tw = ctx.measureText(tag).width + 10;
-      const ty = Math.max(16, r[1] - 4);
-      ctx.fillStyle = color;
-      ctx.fillRect(r[0], ty - 14, tw, 16);
+
+      // Subtle corner handles for clarity
+      const hs = Math.max(4, Math.round(5 / Math.max(0.5, zoom)));
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(tag, r[0] + 5, ty - 2);
+      for (const [cx, cy] of [
+        [r[0], r[1]],
+        [r[0] + r[2], r[1]],
+        [r[0], r[1] + r[3]],
+        [r[0] + r[2], r[1] + r[3]]
+      ]) {
+        ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+        ctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
+      }
+
+      const tag = i === 0 ? '1 · Lote' : '2 · Construção';
+      const fontSize = Math.max(12, Math.round(13 / Math.max(0.5, zoom)));
+      ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+      const tw = ctx.measureText(tag).width + 12;
+      const th = fontSize + 7;
+      const ty = r[1] >= th + 4 ? r[1] - 4 : r[1] + r[3] + th + 4;
+      ctx.fillStyle = color;
+      ctx.fillRect(r[0], ty - th, tw, th);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(tag, r[0] + 6, ty - 5);
       ctx.restore();
     }
   }
@@ -116,14 +151,52 @@
     draw();
   }
 
+  async function applyZoomAtPoint(nextZoom: number, clientX?: number, clientY?: number) {
+    const clamped = Math.max(0.15, Math.min(6, nextZoom));
+    if (!stageEl || Math.abs(clamped - zoom) < 0.001) {
+      zoom = clamped;
+      return;
+    }
+    const prevZoom = zoom;
+    const rect = stageEl.getBoundingClientRect();
+    const mx = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+    const my = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+    const imgX = (stageEl.scrollLeft + mx) / prevZoom;
+    const imgY = (stageEl.scrollTop + my) / prevZoom;
+
+    zoom = clamped;
+    await tick();
+    if (stageEl) {
+      stageEl.scrollLeft = Math.max(0, imgX * clamped - mx);
+      stageEl.scrollTop = Math.max(0, imgY * clamped - my);
+    }
+    draw();
+  }
+
+  function handleStageWheel(e: WheelEvent) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    void applyZoomAtPoint(zoom * factor, e.clientX, e.clientY);
+  }
+
+  function computeFitZoom() {
+    if (!stageEl || !bounds[2] || !bounds[3]) return 1;
+    const availW = Math.max(320, stageEl.clientWidth - 24);
+    const availH = Math.max(240, stageEl.clientHeight - 24);
+    return Math.max(0.2, Math.min(1.15, Math.min(availW / bounds[2], availH / bounds[3])));
+  }
+
   async function startCalibration(file?: File) {
     if (calibrating) return;
     calibrating = true;
     demoCapture = Boolean(file);
     rects = [];
     countdownMsg = '';
+    countdownSeconds = 0;
     visionBusy.set(true);
     let opened = false;
+    logEvent('vision', file ? `Iniciando teste com imagem (${file.name})` : 'Iniciando calibração de tela');
 
     try {
       if (file) {
@@ -140,33 +213,51 @@
         image.close();
         bounds = [0, 0, source.width, source.height];
       } else {
-        for (let n = 3; n > 0; n--) {
-          countdownMsg = `Deixe a tela com Lote e Construção visível. Capturando em ${n} s…`;
-          await new Promise((r) => setTimeout(r, 1000));
+        for (let n = 2; n > 0; n--) {
+          countdownSeconds = n;
+          countdownMsg = `Capturando a tela em ${n} s… deixe Lote e Construção visíveis.`;
+          await new Promise((r) => setTimeout(r, 950));
           if (!mounted) return;
         }
+        countdownSeconds = 0;
         const snap = await capture();
         bounds = snap.bounds;
         source = snap.canvas;
-        if (tauriService.isNative) {
-          await setCompact(false).catch(() => {});
-          await tauriService.showAndFocus().catch(() => {});
-        }
       }
+
       if (!mounted || !source || !board || !modal) return;
+
+      // Expand Janus window to full monitor size so selecting Lote and Construção is super comfortable
+      if (tauriService.isNative) {
+        await setCompact(false).catch(() => {});
+        wasMaximizedBeforeCalib = await tauriService.isMaximized();
+        if (!wasMaximizedBeforeCalib) {
+          await tauriService.setMaximized(true).catch(() => {});
+          maximized.set(true);
+        }
+        await tauriService.showAndFocus().catch(() => {});
+      }
+
       countdownMsg = '';
       board.width = source.width;
       board.height = source.height;
-      draw();
       if (!modal.open) modal.showModal();
       opened = true;
+
+      // Wait two frames so the maximized window layout has settled before fitting zoom
       await tick();
-      const avail = Math.max(260, (modal.clientWidth || window.innerWidth) - 40);
-      zoom = Math.max(0.15, Math.min(1, avail / board.width));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      fitZoom = computeFitZoom();
+      zoom = fitZoom;
+      draw();
+      logEvent('vision', `Tela de seleção aberta (${bounds[2]}x${bounds[3]}, zoom ${Math.round(zoom * 100)}%)`);
     } catch (e) {
       countdownMsg = `Seleção interrompida: ${String(e)}`;
+      logEvent('vision', `Erro na calibração: ${String(e)}`, 'ERROR');
+      void restoreWindowAfterCalibration();
     } finally {
       calibrating = false;
+      countdownSeconds = 0;
       if (!opened) visionBusy.set(false);
     }
   }
@@ -178,6 +269,7 @@
     const selectedBounds = $state.snapshot(bounds);
     const isDemo = demoCapture;
     closeCalibration();
+    logEvent('vision', `Calibração confirmada (${isDemo ? 'imagem' : 'tela'})`);
     await applyCalibrationCrops(capturedSource, selectedRects, selectedBounds, isDemo);
     reactMascot('proud', 'connected');
     notify(
@@ -190,6 +282,7 @@
   async function toggleRealtimeVision() {
     if ($visionActive) {
       deactivateVision();
+      logEvent('vision', 'Vision desativado pelo usuário');
       reactMascot('wink', 'toggle');
       notify('Vision em tempo real desativado.');
       return;
@@ -203,6 +296,7 @@
       return;
     }
     await activateVision();
+    logEvent('vision', 'Vision ativado em tempo real');
     reactMascot('proud', 'connected');
     notify('Vision ativo em tempo real! Divergências de Lote e Construção serão ajustadas automaticamente.');
   }
@@ -239,102 +333,115 @@
     ensureVisionSetupLoaded(city.id);
     return () => {
       mounted = false;
-      // Intentionally do NOT deactivateVision() on unmount:
-      // Vision stays permanently active in the background until explicitly deactivated!
       if (modal?.open) closeCalibration();
     };
   });
 </script>
 
 <section class="vision">
-  <div class="vision-top">
-    <div class="vision-head-left">
-      <button type="button" class="back-btn" onclick={() => showPage('divergences')}>← Voltar</button>
-      <div>
-        <div class="vision-title-row">
-          <h2>Vision</h2>
-          <span class={['vision-live-pill', $visionActive ? 'on' : 'off']}>
-            <span class="vision-dot" aria-hidden="true"></span>
-            {$visionActive ? ($visionLive.demo ? 'Ativo · Teste' : 'Ativo em tempo real') : 'Inativo'}
-          </span>
+  <!-- Clean Hero Header -->
+  <div class={['vision-hero', $visionActive && 'is-active']}>
+    <div class="vision-hero-top">
+      <div class="vision-hero-id">
+        <button type="button" class="back-btn" onclick={() => showPage('divergences')}>← Voltar</button>
+        <div class="vision-icon-badge" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
         </div>
-        {#if $prefs.showHelp}
-          <small>Lê Lote e Construção continuamente e ajusta as divergências em tempo real.</small>
-        {/if}
+        <div>
+          <div class="vision-title-row">
+            <h2>Vision</h2>
+            <span class={['vision-live-pill', $visionActive ? 'on' : 'off']}>
+              <span class="vision-dot" aria-hidden="true"></span>
+              {$visionActive ? ($visionLive.demo ? 'Teste ativo' : 'Ativo em tempo real') : 'Inativo'}
+            </span>
+          </div>
+          {#if $prefs.showHelp}
+            <small>Lê Lote e Construção continuamente e ajusta as divergências automaticamente.</small>
+          {/if}
+        </div>
       </div>
-    </div>
-
-    <button
-      type="button"
-      class={['vision-power-btn', $visionActive ? 'active' : '']}
-      disabled={calibrating || $visionBusy}
-      onclick={() => void toggleRealtimeVision()}
-    >
-      {$visionActive ? 'Desativar Vision' : 'Ativar em tempo real'}
-    </button>
-  </div>
-
-  <div class="vision-toolbar">
-    <button
-      type="button"
-      class="tool-btn"
-      disabled={calibrating || $visionBusy || !tauriService.isNative}
-      onclick={() => void startCalibration()}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" />
-      </svg>
-      <span>{$visionSetup ? 'Alterar seleção na tela' : 'Selecionar na tela'}</span>
-    </button>
-
-    <button
-      type="button"
-      class="tool-btn"
-      disabled={calibrating || $visionBusy}
-      onclick={() => fileInput?.click()}
-    >
-      <span>Testar imagem</span>
-    </button>
-
-    {#if $visionSetup}
-      <label class="tracker-toggle" title="Procura automaticamente onde foi parar a Diferença caso a tela role ou mude de posição">
-        <input
-          type="checkbox"
-          checked={$visionSetup.track !== false}
-          onchange={(e) => setVisionTrackingEnabled((e.currentTarget as HTMLInputElement).checked)}
-        />
-        <span>Tracker automático</span>
-      </label>
 
       <button
         type="button"
-        class="tool-btn ghost-danger"
+        class={['vision-power-btn', $visionActive ? 'active' : '']}
         disabled={calibrating || $visionBusy}
-        onclick={() => clearVisionSetup(city.id)}
+        onclick={() => void toggleRealtimeVision()}
       >
-        <span>Limpar seleção</span>
+        {$visionActive ? 'Desativar' : 'Ativar Vision'}
       </button>
-    {/if}
+    </div>
 
-    <input
-      hidden
-      type="file"
-      accept="image/png,image/jpeg,image/webp"
-      bind:this={fileInput}
-      onchange={(e) => {
-        const f = e.currentTarget.files?.[0];
-        e.currentTarget.value = '';
-        if (f) void startCalibration(f);
-      }}
-    />
+    <div class="vision-hero-actions">
+      <button
+        type="button"
+        class="tool-btn primary-tint"
+        disabled={calibrating || $visionBusy || !tauriService.isNative}
+        onclick={() => void startCalibration()}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" />
+        </svg>
+        <span>{$visionSetup ? 'Recalibrar na tela' : 'Calibrar na tela'}</span>
+      </button>
+
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={calibrating || $visionBusy}
+        onclick={() => fileInput?.click()}
+      >
+        <span>Testar imagem</span>
+      </button>
+
+      {#if $visionSetup}
+        <label class="tracker-toggle" title="Procura automaticamente onde foi parar a Diferença caso a tela role ou mude de posição">
+          <input
+            type="checkbox"
+            checked={$visionSetup.track !== false}
+            onchange={(e) => setVisionTrackingEnabled((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Tracker automático</span>
+        </label>
+
+        <button
+          type="button"
+          class="tool-btn ghost-danger"
+          disabled={calibrating || $visionBusy}
+          onclick={() => clearVisionSetup(city.id)}
+        >
+          <span>Limpar</span>
+        </button>
+      {/if}
+
+      <input
+        hidden
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        bind:this={fileInput}
+        onchange={(e) => {
+          const f = e.currentTarget.files?.[0];
+          e.currentTarget.value = '';
+          if (f) void startCalibration(f);
+        }}
+      />
+    </div>
+
+    {#if countdownMsg}
+      <div class="countdown-banner" role="status">
+        {#if countdownSeconds > 0}
+          <span class="countdown-ring">{countdownSeconds}</span>
+        {/if}
+        <span>{countdownMsg}</span>
+      </div>
+    {:else if $visionLive.message}
+      <p class="status-note" role="status">{$visionLive.message}</p>
+    {/if}
   </div>
 
-  {#if countdownMsg}
-    <p class="status-msg" role="status">{countdownMsg}</p>
-  {:else if $visionLive.message}
-    <p class="status-msg subtle" role="status">{$visionLive.message}</p>
-  {/if}
-
+  <!-- Lote & Construção Cards -->
   <div class="vision-cards-grid">
     {#each [0, 1] as kind (kind)}
       {@const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue}
@@ -343,43 +450,41 @@
       {@const tracked = kind === 0 ? $visionLive.lotTracked : $visionLive.builtTracked}
       {@const num = numberBR(val)}
       {@const textOut = liveOutput(kind as 0 | 1)}
-      <article class={['vision-live-card', $visionActive && 'monitoring']}>
+      <article class={['vision-live-card', $visionActive && 'monitoring', kind === 0 ? 'kind-lot' : 'kind-built']}>
         <div class="card-head">
           <div class="card-title-group">
             <span class={['corner-tag', kind === 0 ? 'lot' : 'built']}>{kind + 1}</span>
             <strong>{names[kind]}</strong>
             {#if tracked}
-              <span class="delta-badge zero">Rastreado</span>
+              <span class="delta-badge tracked">Rastreado</span>
             {/if}
           </div>
           {#if num !== null}
             <span class={['delta-badge', num > 0 ? 'plus' : 'minus']}>
-              {num > 0 ? 'Aumento' : 'Redução'}
+              {num > 0 ? `+${val} m²` : `${val} m²`}
             </span>
           {:else if isZero}
             <span class="delta-badge zero">0,00 m²</span>
           {/if}
         </div>
 
-        {#if shot}
-          <div class="crop-preview">
-            <img src={shot} alt={`Recorte em tempo real de ${names[kind]}`} />
-          </div>
-        {:else}
-          <div class="crop-placeholder">
+        <div class={['crop-frame', !shot && 'empty']}>
+          {#if shot}
+            <img src={shot} alt={`Leitura ao vivo de ${names[kind]}`} />
+          {:else}
             <span>
               {$visionSetup
-                ? 'Ative o Vision para iniciar a leitura contínua.'
-                : 'Nenhuma área selecionada na tela.'}
+                ? 'Ative o Vision para iniciar a leitura em tempo real.'
+                : 'Clique em Calibrar na tela para marcar esta área.'}
             </span>
-          </div>
-        {/if}
+          {/if}
+        </div>
 
         <label class="value-field">
-          <span>Leitura atual (m²)</span>
+          <span>Diferença lida (m²)</span>
           <input
             type="text"
-            placeholder={isZero ? '0,00 (sem divergência)' : 'Aguardando leitura… (ex: -42,50)'}
+            placeholder={isZero ? '0,00 (sem divergência)' : 'Ex.: -42,50 ou 18,30'}
             value={val}
             oninput={(e) => {
               if (!$visionActive) visionActive.set(true);
@@ -392,10 +497,10 @@
           {#if textOut}
             <p class="preview-ready">{textOut}</p>
           {:else if isZero}
-            <p class="preview-muted">Leitura 0,00 m² — sem divergência de área.</p>
+            <p class="preview-muted">0,00 m² — nenhuma divergência de área detectada.</p>
           {:else}
             <p class="preview-muted">
-              Assim que um valor diferente de zero aparecer na tela, a divergência será montada automaticamente.
+              A divergência de {names[kind].toLowerCase()} aparecerá aqui pronta automaticamente.
             </p>
           {/if}
         </div>
@@ -406,14 +511,15 @@
           disabled={!textOut}
           onclick={() => void copyLiveKind(kind as 0 | 1)}
         >
-          Copiar divergência de {names[kind]}
+          Copiar {names[kind]}
         </button>
       </article>
     {/each}
   </div>
 
+  <!-- Collapsible Custom Templates -->
   <details class="templates-drawer">
-    <summary>Modelos automáticos de Lote e Construção ({city.name || 'Padrão'})</summary>
+    <summary>Modelos de texto ({city.name || 'Padrão'})</summary>
     <div class="templates-grid">
       {#each labels as labelName, i (labelName)}
         <label>
@@ -422,8 +528,8 @@
         </label>
       {/each}
     </div>
-    <div class="vision-toolbar" style="margin-top:8px;">
-      <button type="button" class="tool-btn primary-soft" disabled={!custom.every(validTemplate)} onclick={saveTemplates}>
+    <div class="vision-hero-actions" style="margin-top:8px;">
+      <button type="button" class="tool-btn primary-tint" disabled={!custom.every(validTemplate)} onclick={saveTemplates}>
         Salvar modelos
       </button>
       <button type="button" class="tool-btn" onclick={restoreTemplates}>
@@ -433,7 +539,9 @@
   </details>
 </section>
 
+<!-- Fullscreen-sized Calibration Modal with Ctrl + Scroll Zoom -->
 <dialog
+  class="calib-dialog"
   bind:this={modal}
   onclose={closeCalibration}
   oncancel={(e) => {
@@ -441,51 +549,65 @@
     closeCalibration();
   }}
 >
-  <div class="dialog-head">
-    <div>
-      <strong>
-        {rects.length === 0
-          ? 'Passo 1 de 2 · Selecione Lote'
-          : rects.length === 1
-            ? 'Passo 2 de 2 · Selecione Construção'
-            : 'Áreas selecionadas · Pronto para ativar'}
-      </strong>
-      <p class="dialog-sub">
-        Arraste um retângulo ao redor do valor de Diferença (mesmo que pegue um pedaço do texto, o Vision foca nos números).
-      </p>
+  <div class="calib-header">
+    <div class="calib-steps">
+      <span class={['calib-step-pill', rects.length === 0 && 'current', rects.length >= 1 && 'done']}>
+        {rects.length >= 1 ? '✓' : '1'} Lote
+      </span>
+      <span class="calib-arrow" aria-hidden="true">→</span>
+      <span class={['calib-step-pill built', rects.length === 1 && 'current', rects.length >= 2 && 'done']}>
+        {rects.length >= 2 ? '✓' : '2'} Construção
+      </span>
+      <span class="calib-instruction">
+        {#if rects.length === 0}
+          Arraste sobre o número de Diferença do <strong>Lote</strong>
+        {:else if rects.length === 1}
+          Agora arraste sobre o número de Diferença da <strong>Construção</strong>
+        {:else}
+          Tudo selecionado! Clique em <strong>Salvar e ativar</strong>.
+        {/if}
+      </span>
     </div>
-    <button type="button" class="close-dialog" aria-label="Fechar seleção" onclick={closeCalibration}>×</button>
+
+    <div class="calib-controls">
+      <div class="zoom-group" aria-label="Controles de zoom">
+        <button type="button" class="zoom-btn" title="Diminuir zoom" onclick={() => void applyZoomAtPoint(zoom / 1.25)}>−</button>
+        <span class="zoom-pct">{Math.round(zoom * 100)}%</span>
+        <button type="button" class="zoom-btn" title="Aumentar zoom" onclick={() => void applyZoomAtPoint(zoom * 1.25)}>+</button>
+        <button type="button" class="zoom-btn text" onclick={() => void applyZoomAtPoint(fitZoom)}>Ajustar</button>
+        <button type="button" class="zoom-btn text" onclick={() => void applyZoomAtPoint(1)}>100%</button>
+      </div>
+
+      <span class="zoom-hint-chip">Ctrl + Scroll · Zoom</span>
+
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={!rects.length}
+        onclick={() => {
+          rects = rects.slice(0, -1);
+          draw();
+        }}
+      >
+        Desfazer
+      </button>
+      <button type="button" class="tool-btn" onclick={closeCalibration}>Cancelar</button>
+      <button
+        type="button"
+        class="vision-power-btn"
+        disabled={rects.length !== 2 || !validSelection(rects, bounds[2], bounds[3])}
+        onclick={() => void confirmCalibration()}
+      >
+        {demoCapture ? 'Ativar teste' : 'Salvar e ativar'}
+      </button>
+    </div>
   </div>
 
-  <div class="vision-toolbar" style="margin:6px 0;">
-    <button type="button" class="tool-btn" onclick={() => (zoom = Math.max(0.1, zoom / 1.35))}>Zoom −</button>
-    <button type="button" class="tool-btn" onclick={() => (zoom = Math.min(6, zoom * 1.35))}>Zoom +</button>
-    <button
-      type="button"
-      class="tool-btn"
-      disabled={!rects.length}
-      onclick={() => {
-        rects = rects.slice(0, -1);
-        draw();
-      }}
-    >
-      Desfazer
-    </button>
-    <button type="button" class="tool-btn" onclick={closeCalibration}>Cancelar</button>
-    <button
-      type="button"
-      class="vision-power-btn"
-      disabled={rects.length !== 2 || !validSelection(rects, bounds[2], bounds[3])}
-      onclick={() => void confirmCalibration()}
-    >
-      {demoCapture ? 'Ativar com esta imagem' : 'Salvar e ativar'}
-    </button>
-  </div>
-
-  <div class="stage">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="stage" bind:this={stageEl} onwheel={handleStageWheel}>
     <canvas
       bind:this={board}
-      style:width={bounds[2] ? bounds[2] * zoom + 'px' : '100%'}
+      style:width={bounds[2] ? `${bounds[2] * zoom}px` : '100%'}
       onpointerdown={(e) => {
         if (rects.length < 2 && board) {
           board.setPointerCapture(e.pointerId);
@@ -504,7 +626,7 @@
 
 <style>
   .vision,
-  dialog {
+  .calib-dialog {
     font-size: 12px;
     line-height: 1.45;
     color: var(--ink-primary);
@@ -514,13 +636,30 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 8px 4px 14px 0;
+    padding: 6px 4px 14px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .vision-hero {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--surface-card-strong);
+    border: 1px solid var(--border-card);
+    box-shadow: 0 3px 14px rgba(24, 48, 68, 0.045);
+    transition: border-color 0.22s ease, box-shadow 0.22s ease;
   }
 
-  .vision-top {
+  .vision-hero.is-active {
+    border-color: rgba(34, 139, 94, 0.42);
+    box-shadow: 0 4px 18px rgba(34, 139, 94, 0.08);
+  }
+
+  .vision-hero-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -528,28 +667,42 @@
     flex-wrap: wrap;
   }
 
-  .vision-head-left {
+  .vision-hero-id {
     display: flex;
     align-items: center;
     gap: 10px;
+    min-width: 0;
+  }
+
+  .vision-icon-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex-shrink: 0;
   }
 
   .vision-title-row {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .vision-title-row h2 {
-    font-size: 15px;
+    font-size: 15.5px;
     margin: 0;
+    letter-spacing: -0.2px;
   }
 
-  .vision-head-left small {
+  .vision-hero-id small {
     display: block;
     font-size: 10.5px;
     color: var(--ink-muted);
-    margin-top: 1px;
+    margin-top: 2px;
   }
 
   .vision-live-pill {
@@ -596,6 +749,13 @@
     }
   }
 
+  .vision-hero-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
   .back-btn,
   .tool-btn {
     display: inline-flex;
@@ -606,7 +766,7 @@
     font-size: 11px;
     font-weight: 600;
     border-radius: var(--radius-md);
-    background: var(--surface-card-strong);
+    background: var(--surface-card);
     color: var(--ink-primary);
     border: 1px solid var(--border-control);
     cursor: pointer;
@@ -619,19 +779,19 @@
     transform: translateY(-1px);
   }
 
-  .tool-btn.primary-soft {
+  .tool-btn.primary-tint {
     background: var(--accent-soft);
     color: var(--accent);
-    border-color: var(--accent);
+    border-color: rgba(60, 98, 124, 0.36);
   }
 
   .tool-btn.ghost-danger {
     color: #c62828;
-    border-color: rgba(198, 40, 40, 0.3);
+    border-color: rgba(198, 40, 40, 0.28);
   }
 
   .vision-power-btn {
-    padding: 7px 14px;
+    padding: 7px 15px;
     font: inherit;
     font-size: 11.5px;
     font-weight: 700;
@@ -667,15 +827,8 @@
   }
 
   button:disabled {
-    opacity: 0.5;
+    opacity: 0.48;
     cursor: default;
-  }
-
-  .vision-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
   }
 
   .tracker-toggle {
@@ -685,7 +838,7 @@
     padding: 5px 10px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-control);
-    background: var(--surface-card-strong);
+    background: var(--surface-card);
     color: var(--ink-primary);
     font-size: 11px;
     font-weight: 600;
@@ -698,33 +851,49 @@
     margin: 0;
   }
 
-  .status-msg {
-    margin: 0;
-    padding: 7px 11px;
+  .countdown-banner {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 11px;
     border-radius: var(--radius-md);
     background: var(--accent-soft);
     color: var(--accent);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 11.5px;
+    font-weight: 700;
   }
 
-  .status-msg.subtle {
-    background: var(--surface-subtle);
-    color: var(--ink-secondary);
-    border: 1px solid var(--border-subtle);
+  .countdown-ring {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 11.5px;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+
+  .status-note {
+    margin: 0;
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    padding-top: 2px;
   }
 
   .vision-cards-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
     gap: 10px;
   }
 
   .vision-live-card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 11px 12px;
+    gap: 9px;
+    padding: 12px 13px;
     border-radius: var(--radius-md);
     background: var(--surface-card-strong);
     border: 1px solid var(--border-card);
@@ -732,8 +901,12 @@
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }
 
-  .vision-live-card.monitoring {
-    border-color: rgba(60, 110, 140, 0.42);
+  .vision-live-card.monitoring.kind-lot {
+    border-color: rgba(2, 132, 199, 0.42);
+  }
+
+  .vision-live-card.monitoring.kind-built {
+    border-color: rgba(234, 88, 12, 0.42);
   }
 
   .card-head {
@@ -749,27 +922,31 @@
     gap: 7px;
   }
 
+  .card-title-group strong {
+    font-size: 13px;
+  }
+
   .corner-tag {
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
+    width: 21px;
+    height: 21px;
+    border-radius: 7px;
     display: grid;
     place-items: center;
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 800;
     color: #fff;
   }
 
   .corner-tag.lot {
-    background: #0084b4;
+    background: #0284c7;
   }
 
   .corner-tag.built {
-    background: #d95b16;
+    background: #ea580c;
   }
 
   .delta-badge {
-    font-size: 9.5px;
+    font-size: 10px;
     font-weight: 700;
     padding: 2px 8px;
     border-radius: var(--radius-pill);
@@ -781,36 +958,42 @@
   }
 
   .delta-badge.minus {
-    background: rgba(217, 91, 22, 0.14);
-    color: #c95114;
+    background: rgba(234, 88, 12, 0.14);
+    color: #c2410c;
   }
 
-  .delta-badge.zero {
+  .delta-badge.zero,
+  .delta-badge.tracked {
     background: var(--surface-subtle);
     color: var(--ink-muted);
   }
 
-  .crop-preview,
-  .crop-placeholder {
-    height: 46px;
+  .crop-frame {
+    height: 52px;
     border-radius: var(--radius-sm);
     background: var(--surface-subtle);
-    border: 1px dashed var(--border-control);
+    border: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 4px 8px;
+    padding: 5px 8px;
     overflow: hidden;
   }
 
-  .crop-preview img {
-    max-height: 38px;
-    max-width: 100%;
-    object-fit: contain;
+  .crop-frame.empty {
+    border-style: dashed;
+    border-color: var(--border-control);
   }
 
-  .crop-placeholder span {
-    font-size: 10px;
+  .crop-frame img {
+    max-height: 42px;
+    max-width: 100%;
+    object-fit: contain;
+    border-radius: 4px;
+  }
+
+  .crop-frame span {
+    font-size: 10.5px;
     color: var(--ink-muted);
     text-align: center;
   }
@@ -822,18 +1005,18 @@
   }
 
   .value-field span {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
     color: var(--ink-muted);
     text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
   }
 
   .value-field input {
     width: 100%;
-    padding: 6px 9px;
+    padding: 7px 10px;
     font: inherit;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-control);
@@ -843,7 +1026,7 @@
 
   .auto-preview-box {
     flex: 1;
-    padding: 8px 9px;
+    padding: 9px 10px;
     border-radius: var(--radius-sm);
     background: var(--surface-subtle);
     border: 1px solid var(--border-subtle);
@@ -852,19 +1035,19 @@
   .preview-ready {
     margin: 0;
     font-size: 11px;
-    line-height: 1.45;
+    line-height: 1.48;
     color: var(--ink-primary);
   }
 
   .preview-muted {
     margin: 0;
     font-size: 10.5px;
-    line-height: 1.4;
+    line-height: 1.42;
     color: var(--ink-muted);
   }
 
   .copy-direct-btn {
-    padding: 7px 10px;
+    padding: 7px 11px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-control);
     background: var(--surface-card);
@@ -885,7 +1068,7 @@
     border-radius: var(--radius-md);
     background: var(--surface-card-strong);
     border: 1px solid var(--border-card);
-    padding: 9px 12px;
+    padding: 10px 12px;
     flex-shrink: 0;
   }
 
@@ -927,59 +1110,157 @@
     resize: vertical;
   }
 
-  dialog {
+  /* Full-size Calibration Dialog */
+  .calib-dialog {
     margin: auto;
-    width: 96vw;
-    max-width: 96vw;
-    max-height: 94vh;
+    width: 98vw;
+    max-width: 98vw;
+    height: 96vh;
+    max-height: 96vh;
     border-radius: var(--radius-modal);
     background: var(--surface-modal);
     border: 1px solid var(--border-subtle);
-    padding: 12px 14px;
+    padding: 10px 12px;
+    box-shadow: 0 22px 60px rgba(8, 18, 28, 0.45);
   }
 
-  dialog[open] {
+  .calib-dialog[open] {
     display: flex;
     flex-direction: column;
-    height: 92vh;
-  }
-
-  dialog::backdrop {
-    background: rgba(16, 28, 42, 0.72);
-    backdrop-filter: blur(2px);
-  }
-
-  .dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
     gap: 8px;
   }
 
-  .dialog-sub {
-    margin: 2px 0 0;
-    font-size: 11px;
-    color: var(--ink-muted);
+  .calib-dialog::backdrop {
+    background: rgba(12, 22, 34, 0.78);
+    backdrop-filter: blur(3px);
   }
 
-  .close-dialog {
-    padding: 2px 8px;
-    font-size: 16px;
-    line-height: 1.2;
-    border-radius: var(--radius-sm);
+  .calib-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .calib-steps {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .calib-step-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--surface-subtle);
+    color: var(--ink-muted);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .calib-step-pill.current {
+    background: rgba(2, 132, 199, 0.14);
+    border-color: #0284c7;
+    color: #0284c7;
+  }
+
+  .calib-step-pill.built.current {
+    background: rgba(234, 88, 12, 0.14);
+    border-color: #ea580c;
+    color: #ea580c;
+  }
+
+  .calib-step-pill.done {
+    background: rgba(34, 139, 94, 0.14);
+    border-color: rgba(34, 139, 94, 0.4);
+    color: var(--success);
+  }
+
+  .calib-arrow {
+    color: var(--ink-muted);
+    font-size: 11px;
+  }
+
+  .calib-instruction {
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+    margin-left: 4px;
+  }
+
+  .calib-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .zoom-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
     border: 1px solid var(--border-control);
-    background: var(--surface-card);
+  }
+
+  .zoom-btn {
+    min-width: 26px;
+    height: 26px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
     color: var(--ink-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
     cursor: pointer;
+    transition: background 0.14s ease;
+  }
+
+  .zoom-btn.text {
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .zoom-btn:hover {
+    background: var(--surface-card);
+  }
+
+  .zoom-pct {
+    min-width: 42px;
+    text-align: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .zoom-hint-chip {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
   }
 
   .stage {
     overflow: auto;
     flex: 1;
     min-height: 0;
-    background: #1e2830;
+    background: #16202a;
     border-radius: var(--radius-sm);
-    margin-top: 6px;
+    border: 1px solid var(--border-subtle);
+    padding: 8px;
   }
 
   canvas {
@@ -987,5 +1268,6 @@
     display: block;
     max-width: none;
     cursor: crosshair;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
   }
 </style>

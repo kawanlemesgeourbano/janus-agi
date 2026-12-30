@@ -6,6 +6,8 @@
   import type { FontRole } from '../fonts/fonts';
   import { connectAiAgent, disconnectAiAgent, PROVIDER_DEFAULTS, providerFormatHelp, testAiConnection } from '../ai/ai';
   import { tauriService } from '../../services/tauri';
+  import { copyDiagnosticLogs, exportDiagnosticLogs, getLogCount } from '../../services/logger';
+  import { visionActive, visionLive } from '../vision/monitor';
   import {
     FONT_PRESETS,
     SECTORS,
@@ -113,6 +115,56 @@
   let confirmResetModalOpen = $state(false);
   let showSavedSlots = $state(false);
   let nameDraft = $state('');
+  let logExportBusy = $state(false);
+  let logExportMsg = $state('');
+
+  function buildLogContext() {
+    return {
+      tema: $prefs.theme,
+      fonte: $prefs.fontPreset,
+      ancora: $prefs.anchor,
+      modoCompacto: $prefs.hover,
+      projetosCustomizados: $prefs.customCities.length,
+      visionAtivo: $visionActive,
+      visionLote: $visionLive.lotValue || ($visionLive.lotZero ? '0,00' : '-'),
+      visionConstrucao: $visionLive.builtValue || ($visionLive.builtZero ? '0,00' : '-'),
+      menuCircularAtivo: $pluginStatus.enabled,
+      janusAiAtivo: $janusAiStatus.enabled
+    };
+  }
+
+  async function handleExportLogs() {
+    if (logExportBusy) return;
+    logExportBusy = true;
+    logExportMsg = 'Gerando arquivo de logs…';
+    try {
+      const { savedPath } = await exportDiagnosticLogs(buildLogContext());
+      logExportMsg = `Logs salvos em: ${savedPath}`;
+      notify('Logs exportados com sucesso!');
+      reactMascot('proud', 'save');
+    } catch (e) {
+      logExportMsg = `Falha ao exportar logs: ${String(e)}`;
+      notify('Não foi possível exportar os logs.', true);
+    } finally {
+      logExportBusy = false;
+    }
+  }
+
+  async function handleCopyLogs() {
+    if (logExportBusy) return;
+    logExportBusy = true;
+    try {
+      await copyDiagnosticLogs(buildLogContext());
+      logExportMsg = 'Logs copiados para a área de transferência.';
+      notify('Logs copiados! Basta colar para enviar.');
+      reactMascot('happy', 'finish');
+    } catch (e) {
+      logExportMsg = `Falha ao copiar logs: ${String(e)}`;
+      notify('Não foi possível copiar os logs.', true);
+    } finally {
+      logExportBusy = false;
+    }
+  }
 
   let open = $derived($activeModal === 'settings');
   let isSavedSlotAnchor = $derived($prefs.anchor.startsWith('slot-'));
@@ -636,6 +688,24 @@
               </Button>
             {/if}
           </div>
+        </Card>
+
+        <Card
+          title="Diagnóstico e logs"
+          badge={`${getLogCount()} eventos`}
+          description={$prefs.showHelp ? 'Exporte os registros técnicos do Janus para facilitar a análise de bugs.' : ''}
+        >
+          <div class="position-buttons">
+            <Button variant="secondary" disabled={logExportBusy} onclick={() => void handleExportLogs()}>
+              Exportar logs (.txt)
+            </Button>
+            <Button variant="ghost" disabled={logExportBusy} onclick={() => void handleCopyLogs()}>
+              Copiar logs
+            </Button>
+          </div>
+          {#if logExportMsg}
+            <p class="small" role="status" style="margin:7px 0 0;word-break:break-word;">{logExportMsg}</p>
+          {/if}
         </Card>
       {:else if $settingsSection === 'appearance'}
         <Card title="Visual" badge={$prefs.theme === 'dark' ? 'Escuro' : 'Claro'}>

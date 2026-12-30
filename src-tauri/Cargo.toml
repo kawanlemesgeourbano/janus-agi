@@ -1,6 +1,8 @@
 [package]
 name = "janus"
 version = "2.1.0-alpha.2"
+description = "Janus — Assistente Corporativo GI Geotecnologia"
+authors = ["GI Geotecnologia"]
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

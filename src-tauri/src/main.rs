@@ -58,6 +58,47 @@ fn copy_text(text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn export_logs_file(filename: String, content: String) -> Result<String, String> {
+    if content.len() > 2_000_000 {
+        return Err("Arquivo de log excede o limite de 2 MB.".into());
+    }
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let final_name = if safe_name.ends_with(".txt") && safe_name.len() >= 5 {
+        safe_name
+    } else {
+        "janus-logs.txt".to_string()
+    };
+
+    let target_dir = {
+        #[cfg(windows)]
+        let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+        #[cfg(not(windows))]
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+
+        if let Some(h) = home {
+            let desktop = h.join("Desktop");
+            let downloads = h.join("Downloads");
+            if desktop.is_dir() {
+                desktop
+            } else if downloads.is_dir() {
+                downloads
+            } else {
+                storage::user_data_root()?
+            }
+        } else {
+            storage::user_data_root()?
+        }
+    };
+
+    let path = target_dir.join(final_name);
+    fs::write(&path, content.as_bytes()).map_err(|e| format!("Não foi possível salvar os logs: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn configure_shortcuts(app: tauri::AppHandle, keys: tauri::State<Keys>, bindings: Vec<Binding>, enabled: bool) -> Result<Vec<ShortcutIssue>, String> {
     if bindings.len()>503 { return Err("Limite de 500 divergências por cidade".into()); }
     let mut current = keys.0.lock().map_err(|e| e.to_string())?;
@@ -172,6 +213,6 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![vision::vision_capture,load_settings, save_settings, copy_text, paste_text,configure_shortcuts,display_name,set_tracking,dock_window,window_side,ai_status,ai_connect,ai_list_models,ai_test_connection,ai_remove,ai_ask,ai_stream,updates::update_status,updates::update_apply,updates::update_check,updates::update_automatic,updates::update_healthy,updates::update_is_probe,fonts::font_plugin_status,fonts::font_plugin_install,fonts::font_plugin_toggle,fonts::font_plugin_remove,fonts::font_file,plugins::plugin_status,plugins::plugin_import,plugins::plugin_install,plugins::plugin_toggle,plugins::plugin_remove,plugins::plugin_modules_list,plugins::plugin_module_save,plugins::plugin_module_toggle,plugins::plugin_module_remove,janus_ai::janus_ai_status,janus_ai::janus_ai_install,janus_ai::janus_ai_toggle,janus_ai::janus_ai_remove,janus_ai::janus_ai_save_config,janus_ai::janus_ai_setup_venv,janus_ai::janus_ai_install_deps,janus_ai::janus_ai_start_service,janus_ai::janus_ai_stop_service,janus_ai::janus_ai_ping_service,janus_ai::janus_ai_chat,janus_ai::janus_ai_confirm_action,janus_ai::janus_ai_qgis_status,janus_ai::janus_ai_install_qgis_bridge,janus_ai::janus_ai_execute_tool,janus_ai::janus_ai_preview_layer,janus_ai::janus_ai_audit_history,window_shape::radial_region])
+        .invoke_handler(tauri::generate_handler![vision::vision_capture,load_settings, save_settings, copy_text, paste_text,export_logs_file,configure_shortcuts,display_name,set_tracking,dock_window,window_side,ai_status,ai_connect,ai_list_models,ai_test_connection,ai_remove,ai_ask,ai_stream,updates::update_status,updates::update_apply,updates::update_check,updates::update_automatic,updates::update_healthy,updates::update_is_probe,fonts::font_plugin_status,fonts::font_plugin_install,fonts::font_plugin_toggle,fonts::font_plugin_remove,fonts::font_file,plugins::plugin_status,plugins::plugin_import,plugins::plugin_install,plugins::plugin_toggle,plugins::plugin_remove,plugins::plugin_modules_list,plugins::plugin_module_save,plugins::plugin_module_toggle,plugins::plugin_module_remove,janus_ai::janus_ai_status,janus_ai::janus_ai_install,janus_ai::janus_ai_toggle,janus_ai::janus_ai_remove,janus_ai::janus_ai_save_config,janus_ai::janus_ai_setup_venv,janus_ai::janus_ai_install_deps,janus_ai::janus_ai_start_service,janus_ai::janus_ai_stop_service,janus_ai::janus_ai_ping_service,janus_ai::janus_ai_chat,janus_ai::janus_ai_confirm_action,janus_ai::janus_ai_qgis_status,janus_ai::janus_ai_install_qgis_bridge,janus_ai::janus_ai_execute_tool,janus_ai::janus_ai_preview_layer,janus_ai::janus_ai_audit_history,window_shape::radial_region])
         .run(context).expect("Não foi possível iniciar o Janus");
 }

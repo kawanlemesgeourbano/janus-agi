@@ -11,7 +11,10 @@ import App from './App.svelte';
 import baseCatalog from '../models/catalog.json';
 import { dragSurface, welcomeKey } from '../models/interaction-model.mjs';
 import { tauriService } from '../services/tauri';
+import { installGlobalLogger } from '../services/logger';
 import { supabaseService } from '../services/supabase';
+
+installGlobalLogger();
 import { createUpdaterController } from '../services/updater';
 import { createPluginController } from '../modules/plugins/plugin-manager';
 import { createModuleRegistry, modulesMessage } from '../modules/plugins/registry';

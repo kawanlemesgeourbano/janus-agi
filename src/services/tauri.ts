@@ -243,9 +243,11 @@ export const tauriService = {
   loadSettings: <T>() => (isNative ? invoke<T | null>('load_settings') : Promise.resolve(null)),
   saveSettings: (value: unknown) => (isNative ? invoke<void>('save_settings', { value }) : Promise.resolve()),
 
-  // OS Clipboard & Paste
+  // OS Clipboard, Logs & Paste
   copyText: (text: string) => invoke<void>('copy_text', { text }),
   pasteText: (text: string) => invoke<boolean>('paste_text', { text }),
+  exportLogsFile: (filename: string, content: string) =>
+    invoke<string>('export_logs_file', { filename, content }),
 
   // OS Shortcuts & User Info
   configureShortcuts: (bindings: ShortcutBinding[], enabled: boolean) =>
@@ -286,6 +288,13 @@ export const tauriService = {
   async setAlwaysOnTop(value: boolean) {
     if (!isNative) return;
     await getCurrentWindow().setAlwaysOnTop(value);
+  },
+  async setMaximized(value: boolean): Promise<boolean> {
+    if (!isNative) return false;
+    const win = getCurrentWindow();
+    if (value) await win.maximize();
+    else await win.unmaximize();
+    return win.isMaximized().catch(() => value);
   },
   async toggleMaximize(): Promise<boolean> {
     if (!isNative) return false;
