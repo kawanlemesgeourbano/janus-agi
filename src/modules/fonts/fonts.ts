@@ -23,7 +23,7 @@ export type FontState = {
   selectedNames: Partial<Record<FontRole, string>>;
 };
 
-const defaultFamily = "'JetBrains Mono','Segoe UI',system-ui,monospace";
+const defaultFamily = "'Segoe UI',system-ui,sans-serif";
 let dbPromise: Promise<IDBDatabase> | undefined;
 
 function database() {
@@ -54,9 +54,18 @@ export function createFontController(onStatus: (state: FontState) => void) {
   const installed = true;
   const enabled = true;
   let busy = false;
-  let message = 'Personalize fontes com arquivos TTF, OTF, WOFF ou WOFF2 (até 10 MB).';
+  let queue = Promise.resolve();
+  let message = 'Personalize a fonte usando arquivos TTF, OTF, WOFF ou WOFF2 (até 10 MB).';
   const selected = new Map<FontRole, FontRecord>();
   const faces = new Map<FontRole, FontFace>();
+
+  const syncCustomAttr = () => {
+    if (selected.size > 0) {
+      document.documentElement.dataset.customFont = 'true';
+    } else {
+      delete document.documentElement.dataset.customFont;
+    }
+  };
 
   const emit = () => {
     const selectedNames: Partial<Record<FontRole, string>> = {};
@@ -64,6 +73,7 @@ export function createFontController(onStatus: (state: FontState) => void) {
       const rec = selected.get(role);
       if (rec) selectedNames[role] = rec.name;
     }
+    syncCustomAttr();
     onStatus({ installed, enabled, busy, message, selectedNames });
   };
 
@@ -80,7 +90,13 @@ export function createFontController(onStatus: (state: FontState) => void) {
   async function loadFace(role: FontRole, font: FontRecord) {
     const bytes = decodeFont(font.data);
     validateFontFile(font.name, bytes);
-    const face = new FontFace(`JanusCustom${role}`, bytes.buffer);
+    const descriptors: FontFaceDescriptors =
+      role === 'title'
+        ? { weight: '100 900' }
+        : role === 'subtitle'
+          ? { weight: '100 900' }
+          : { weight: '100 900' };
+    const face = new FontFace(`JanusCustom_${role}`, bytes.buffer, descriptors);
     await face.load();
     return face;
   }
@@ -122,43 +138,54 @@ export function createFontController(onStatus: (state: FontState) => void) {
     await sync();
   }
 
-  async function selectFont(role: FontRole, picked: File) {
-    if (busy) return;
-    busy = true;
-    emit();
-    try {
-      if (picked.size > 10 * 1024 * 1024) throw Error('Escolha uma fonte de até 10 MB.');
-      const bytes = new Uint8Array(await picked.arrayBuffer());
-      validateFontFile(picked.name, bytes);
-      const font: FontRecord = { name: picked.name, data: encodeFont(bytes) };
-      const pending = await loadFace(role, font);
-      await fileOp(role, 'save', font);
-      selected.set(role, font);
-      applyFace(role, pending);
-      message = 'Fonte aplicada e salva.';
-    } catch (error) {
-      message = String(error);
-    } finally {
-      busy = false;
+  function selectFont(role: FontRole, picked: File) {
+    queue = queue.then(async () => {
+      busy = true;
       emit();
-    }
+      try {
+        if (picked.size > 10 * 1024 * 1024) throw Error('Escolha uma fonte de até 10 MB.');
+        const bytes = new Uint8Array(await picked.arrayBuffer());
+        validateFontFile(picked.name, bytes);
+        const font: FontRecord = { name: picked.name, data: encodeFont(bytes) };
+        // Apply across all system roles automatically when body/title is selected
+        const targetRoles: FontRole[] = role === 'body' ? (['title', 'subtitle', 'body'] as FontRole[]) : [role];
+        for (const r of targetRoles) {
+          const pending = await loadFace(r, font);
+          await fileOp(r, 'save', font);
+          selected.set(r, font);
+          applyFace(r, pending);
+        }
+        message = 'Fonte aplicada em todo o sistema.';
+      } catch (error) {
+        message = String(error);
+      } finally {
+        busy = false;
+        emit();
+      }
+    });
+    return queue;
   }
 
-  async function restoreFont(role: FontRole) {
-    if (busy) return;
-    busy = true;
-    emit();
-    try {
-      await fileOp(role, 'reset');
-      selected.delete(role);
-      resetStyle(role);
-      message = 'Fonte padrão restaurada.';
-    } catch (error) {
-      message = String(error);
-    } finally {
-      busy = false;
+  function restoreFont(role: FontRole) {
+    queue = queue.then(async () => {
+      busy = true;
       emit();
-    }
+      try {
+        const targetRoles: FontRole[] = role === 'body' ? (['title', 'subtitle', 'body'] as FontRole[]) : [role];
+        for (const r of targetRoles) {
+          await fileOp(r, 'reset');
+          selected.delete(r);
+          resetStyle(r);
+        }
+        message = 'Fonte padrão restaurada.';
+      } catch (error) {
+        message = String(error);
+      } finally {
+        busy = false;
+        emit();
+      }
+    });
+    return queue;
   }
 
   return { init, operate, selectFont, restoreFont };

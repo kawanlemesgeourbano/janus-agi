@@ -60,7 +60,10 @@ const cues: Record<string, CueProfile> = {
  shy: { notes: [587, 698, 659], step: 0.085, duration: 0.24, bend: 0.95, levelA: 0.062, ratio: 1.5 },
  proud: { notes: [523, 659, 784, 988], step: 0.072, duration: 0.28, ratio: 3, levelB: 0.018 },
  idea: { notes: [659, 1047, 1319], step: 0.055, duration: 0.34, bend: 0.95, ratio: 3, levelB: 0.02 },
- glitch: { notes: [311, 220, 277, 175], step: 0.048, duration: 0.11, endBend: 0.84, waveA: 'square', waveB: 'sawtooth', ratio: 1.41, levelA: 0.036, levelB: 0.011 }
+ glitch: { notes: [311, 220, 277, 175], step: 0.048, duration: 0.11, endBend: 0.84, waveA: 'square', waveB: 'sawtooth', ratio: 1.41, levelA: 0.036, levelB: 0.011 },
+ startup: { notes: [293.66, 369.99, 440, 587.33, 739.99], step: 0.115, duration: 0.48, bend: 0.97, ratio: 2, levelA: 0.072, levelB: 0.018 },
+ softAppear: { notes: [440, 554.37, 659.25], step: 0.095, duration: 0.32, bend: 0.98, ratio: 2, levelA: 0.046, levelB: 0.01 },
+ easterEgg: { notes: [523.25, 587.33, 659.25, 783.99, 659.25, 783.99, 1046.5], step: 0.075, duration: 0.22, bend: 0.96, ratio: 3, levelA: 0.055, levelB: 0.015 }
 };
 
 export const Sound = {

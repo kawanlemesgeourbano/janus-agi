@@ -73,6 +73,30 @@
   --font-body: 'Segoe UI', system-ui, sans-serif;
 }
 
+[data-font='inter'] {
+  --font-title: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-subtitle: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+
+[data-font='jakarta'] {
+  --font-title: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-subtitle: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+}
+
+[data-font='space'] {
+  --font-title: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --font-subtitle: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif;
+}
+
+[data-font='oxanium'] {
+  --font-title: 'Oxanium', 'Segoe UI', system-ui, sans-serif;
+  --font-subtitle: 'Oxanium', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Oxanium', 'Segoe UI', system-ui, sans-serif;
+}
+
 /* Refined Dark Theme */
 [data-theme='dark'] {
   color-scheme: dark;

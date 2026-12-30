@@ -31,6 +31,38 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter.ttf') format('truetype');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('/fonts/PlusJakartaSans.ttf') format('truetype');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/SpaceGrotesk.ttf') format('truetype');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Oxanium';
+  src: url('/fonts/Oxanium.ttf') format('truetype');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 *,
 *::before,
 *::after {
@@ -49,9 +81,17 @@ body {
 }
 
 body,
+div,
+section,
+article,
+aside,
+nav,
+header,
+footer,
 button,
 input,
 select,
+option,
 textarea,
 kbd,
 pre,
@@ -60,7 +100,14 @@ p,
 span,
 small,
 strong,
-label {
+label,
+summary,
+output,
+li,
+dt,
+dd,
+th,
+td {
   font-family: var(--font-body) !important;
 }
 
@@ -68,6 +115,8 @@ h1,
 h2,
 .intro h2,
 .brand,
+.wizard-title,
+.greeting-hero-title,
 h1 *,
 h2 * {
   font-family: var(--font-title) !important;
@@ -78,6 +127,8 @@ h4,
 .field-label,
 .eyebrow,
 .tabs button,
+.sidebar-nav-btn,
+.sidebar-nav-btn span,
 .settings-nav button,
 .city-row label,
 .group-title,
@@ -86,6 +137,38 @@ h4,
 h3 *,
 h4 * {
   font-family: var(--font-subtitle) !important;
+}
+
+/* Automatic typographic hierarchy tuning when a custom user font file is loaded */
+[data-custom-font='true'] h1,
+[data-custom-font='true'] h2,
+[data-custom-font='true'] .intro h2,
+[data-custom-font='true'] .wizard-title {
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.22;
+}
+
+[data-custom-font='true'] h3,
+[data-custom-font='true'] h4,
+[data-custom-font='true'] .sidebar-nav-btn,
+[data-custom-font='true'] .tabs button,
+[data-custom-font='true'] .settings-nav button {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+[data-custom-font='true'] .field-label,
+[data-custom-font='true'] .eyebrow {
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+
+[data-custom-font='true'] p,
+[data-custom-font='true'] .divergence-text,
+[data-custom-font='true'] .guidance-text {
+  font-weight: 400;
+  line-height: 1.56;
 }
 
 button,

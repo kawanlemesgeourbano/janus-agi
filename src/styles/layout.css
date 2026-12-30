@@ -1097,7 +1097,13 @@ footer.app-footer {
   color: var(--ink-muted);
 }
 
+footer.app-footer #shortcut-hint {
+  grid-column: 1;
+  justify-self: start;
+}
+
 .gi-logo {
+  grid-column: 2;
   display: block;
   width: 36px;
   height: 33px;
@@ -1117,6 +1123,7 @@ footer.app-footer {
 }
 
 .release-button {
+  grid-column: 3;
   justify-self: end;
   font-size: 10px;
   font-weight: 650;
@@ -1124,6 +1131,7 @@ footer.app-footer {
   border-radius: var(--radius-xs);
   padding: 5px 6px;
   white-space: nowrap;
+  transition: background 0.18s ease, transform 0.18s ease;
 }
 
 .release-button:hover {

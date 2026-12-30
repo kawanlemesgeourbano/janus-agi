@@ -4,6 +4,18 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 Pixelify Sans
 Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans)
 
+Oxanium
+Copyright 2019 The Oxanium Project Authors (https://github.com/sevmeyer/oxanium)
+
+Inter
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+Plus Jakarta Sans
+Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+
+Space Grotesk
+Copyright 2018 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://scripts.sil.org/OFL

@@ -394,6 +394,30 @@ async function boot() {
     void maybeRequestHourlyWelcome();
   }, 60000);
 
+  // Occasional spontaneous mascot expressions while the user works
+  const idleReactions: Array<'curious' | 'wink' | 'happy' | 'idea' | 'proud'> = [
+    'curious',
+    'wink',
+    'happy',
+    'idea',
+    'proud'
+  ];
+  let idleReactionIdx = 0;
+  window.setInterval(() => {
+    if (
+      document.hidden ||
+      get(onboardingStage) !== 'done' ||
+      !get(prefs).assistant ||
+      get(aiBusy) ||
+      botEngine.getActivity() !== 'idle'
+    ) {
+      return;
+    }
+    const emote = idleReactions[idleReactionIdx % idleReactions.length];
+    idleReactionIdx += 1;
+    botEngine.triggerEmote(emote);
+  }, 28000);
+
   // Native desktop window hooks
   let moveTimer = 0;
   if (tauriService.isNative) {

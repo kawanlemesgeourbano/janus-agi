@@ -36,11 +36,29 @@
 }
 
 .animate-fade-up {
-  animation: janus-fade-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: janus-fade-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-pop {
-  animation: janus-pop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: janus-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes janus-view-glide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.content-page,
+.plugins-page,
+.vision,
+.desk {
+  animation: janus-view-glide 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .pin-icon svg {

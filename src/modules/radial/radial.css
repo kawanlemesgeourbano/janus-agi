@@ -363,10 +363,22 @@
   color: #ffffff;
 }
 
+[data-mode='picker'] .radial-petal-copy {
+  width: 88px;
+  gap: 3px;
+}
+
+[data-mode='picker'] .radial-petal-copy strong {
+  font-size: 9.5px;
+  line-height: 1.18;
+  max-width: 84px;
+}
+
 /* Sculpted Circular Hub */
 .radial-hub {
   position: absolute;
   border-radius: 50%;
+  overflow: hidden;
   border: 2px solid #6b889a;
   background: radial-gradient(
     circle at 32% 24%,
@@ -425,7 +437,7 @@
 .radial-workspace-dock {
   position: absolute;
   left: 50%;
-  top: 56px;
+  top: 64px;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -477,49 +489,49 @@
 
 /* Expanded circular workspace (Divergências, Parâmetros, Plugins+, Chat, Configurações) */
 .radial-mode:not([data-radial-page='home']) .topbar .mascot {
-  width: 36px !important;
-  height: 36px !important;
-  left: calc(var(--radial-cx) - 58px);
-  top: calc(var(--radial-cy) - 222px);
+  width: 34px !important;
+  height: 34px !important;
+  left: calc(var(--radial-cx) - 56px);
+  top: calc(var(--radial-cy) - 216px);
 }
 
 .radial-mode:not([data-radial-page='home']) .topbar .mascot canvas {
-  width: 36px !important;
-  height: 36px !important;
+  width: 34px !important;
+  height: 34px !important;
 }
 
 .radial-mode:not([data-radial-page='home']) .brand {
   left: calc(var(--radial-cx) - 16px) !important;
-  top: calc(var(--radial-cy) - 220px) !important;
-  width: 88px !important;
-  height: 34px !important;
+  top: calc(var(--radial-cy) - 215px) !important;
+  width: 86px !important;
+  height: 32px !important;
 }
 
 .radial-mode:not([data-radial-page='home']) .topbar.mascot-hidden .brand {
-  left: calc(var(--radial-cx) - 44px) !important;
-  top: calc(var(--radial-cy) - 220px) !important;
+  left: calc(var(--radial-cx) - 43px) !important;
+  top: calc(var(--radial-cy) - 215px) !important;
 }
 
 .radial-mode:not([data-radial-page='home']) .window-actions #pin {
-  left: calc(var(--radial-cx) - 166px);
-  top: calc(var(--radial-cy) - 166px);
+  left: calc(var(--radial-cx) - 154px);
+  top: calc(var(--radial-cy) - 158px);
 }
 
 .radial-mode:not([data-radial-page='home']) .window-actions #close {
-  left: calc(var(--radial-cx) + 138px);
-  top: calc(var(--radial-cy) - 166px);
+  left: calc(var(--radial-cx) + 126px);
+  top: calc(var(--radial-cy) - 158px);
 }
 
-/* Inscribed reading surface inside the large circular hub */
+/* Inscribed reading surface strictly inside the 238px circular hub (max corner radius ~205px < 229px ring) */
 .radial-mode:not(.picking):not([data-radial-page='home']):not([data-radial-page='agent']):not([data-radial-page='settings']) .shell-body {
   display: flex !important;
   position: absolute;
-  left: calc(var(--radial-cx) - 178px);
-  top: calc(var(--radial-cy) - 134px);
-  width: 356px;
-  height: 326px;
+  left: calc(var(--radial-cx) - 166px);
+  top: calc(var(--radial-cy) - 130px);
+  width: 332px;
+  height: 280px;
   border: 1.5px solid var(--border-control);
-  border-radius: 26px;
+  border-radius: 42px;
   background: var(--surface-modal);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -530,7 +542,7 @@
 }
 
 .radial-mode .workspace {
-  padding: 10px 11px !important;
+  padding: 12px 14px !important;
   gap: 6px;
 }
 
@@ -705,17 +717,18 @@
 .radial-mode[data-radial-page='agent'].chatting .janus-chat {
   display: flex !important;
   position: absolute;
-  left: calc(var(--radial-cx) - 178px);
-  top: calc(var(--radial-cy) - 134px);
-  width: 356px;
-  height: 326px;
-  padding: 10px 11px;
+  left: calc(var(--radial-cx) - 166px);
+  top: calc(var(--radial-cy) - 130px);
+  width: 332px;
+  height: 280px;
+  padding: 12px 14px;
   border: 1.5px solid var(--border-control);
-  border-radius: 26px;
+  border-radius: 42px;
   background: var(--surface-modal);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 6px 18px rgba(10, 24, 38, 0.22);
+  overflow: hidden;
   z-index: 7;
   animation: radial-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -728,11 +741,11 @@
 
 .radial-mode .chat-compose {
   padding: 7px 9px 6px;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .radial-mode .chat-compose textarea {
-  min-height: 38px;
+  min-height: 36px;
   font-size: 11px;
 }
 
@@ -749,24 +762,26 @@
 
 .radial-mode[data-radial-page='settings'] .j-modal {
   position: absolute;
-  left: calc(var(--radial-cx) - 178px);
-  top: calc(var(--radial-cy) - 134px);
-  width: 356px !important;
-  max-width: 356px !important;
-  height: 326px !important;
-  max-height: 326px !important;
-  border-radius: 26px !important;
+  left: calc(var(--radial-cx) - 166px);
+  top: calc(var(--radial-cy) - 130px);
+  width: 332px !important;
+  max-width: 332px !important;
+  height: 280px !important;
+  max-height: 280px !important;
+  border-radius: 42px !important;
+  overflow: hidden !important;
   pointer-events: auto;
   border: 1.5px solid var(--border-control);
   animation: radial-panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .radial-mode[data-radial-page='settings'] .j-modal-header {
-  padding: 10px 12px 6px !important;
+  padding: 12px 16px 6px !important;
 }
 
-.radial-mode[data-radial-page='settings'] .j-modal-title {
-  font-size: 13px !important;
+.radial-mode[data-radial-page='settings'] .j-modal-title,
+.radial-mode[data-radial-page='settings'] .j-modal-titles h2 {
+  font-size: 13.5px !important;
 }
 
 .radial-mode[data-radial-page='settings'] .j-modal-subtitle {
@@ -783,11 +798,12 @@
   padding: 5px 2px;
 }
 
-.radial-mode[data-radial-page='settings'] .j-modal-body {
-  padding: 8px 11px 12px !important;
+.radial-mode[data-radial-page='settings'] .j-modal-body,
+.radial-mode[data-radial-page='settings'] .modal-body {
+  padding: 8px 14px 16px !important;
 }
 
-/* Picking mode hides header/workspace and centers the picker inside the hub */
+/* Picking mode hides header/workspace and centers the picker strictly inside the 138px hub */
 .radial-mode.picking .shell {
   visibility: visible !important;
 }
@@ -798,21 +814,22 @@
 
 .radial-preview {
   position: absolute;
-  inset: 38px;
+  inset: 44px 45px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   opacity: var(--content-opacity, 1);
 }
 
 .radial-preview-top {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
 }
 
 .radial-preview-top small {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   flex: 1;
   overflow: hidden;
@@ -821,60 +838,66 @@
 }
 
 .radial-picker-back {
-  width: 26px;
-  height: 24px;
+  width: 24px;
+  height: 22px;
   border-radius: var(--radius-xs);
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 15px;
+  font-size: 14px;
+  flex-shrink: 0;
 }
 
 .radial-full-text {
-  font-size: 11px;
-  line-height: 1.48;
+  font-size: 10.5px;
+  line-height: 1.38;
   margin: 0;
   overflow-y: auto;
   flex: 1;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .radial-confirm {
   background: var(--accent);
   color: var(--accent-ink);
-  padding: 7px 9px;
+  padding: 6px 8px;
   border-radius: var(--radius-sm);
-  font-size: 10.5px;
-  font-weight: 650;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .radial-guidance-toggle {
   color: var(--accent);
   text-decoration: underline;
-  font-size: 9.5px;
-  padding: 2px;
+  font-size: 9px;
+  padding: 1px;
 }
 
 .radial-note {
-  font-size: 9.5px;
-  line-height: 1.45;
+  font-size: 9px;
+  line-height: 1.38;
   margin: 0;
-  max-height: 30px;
+  max-height: 28px;
   overflow-y: auto;
 }
 
 .radial-pages {
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
-  font-size: 10px;
+  gap: 8px;
+  font-size: 9.5px;
   color: var(--ink-secondary);
 }
 
 .radial-pages button {
-  width: 26px;
-  height: 22px;
-  font-size: 18px;
+  width: 22px;
+  height: 20px;
+  font-size: 15px;
   line-height: 1;
   border-radius: var(--radius-xs);
   background: var(--surface-control);

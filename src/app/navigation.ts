@@ -93,7 +93,7 @@ function slotIndexFromAnchor(anchor: string): 0 | 1 | 2 | null {
 export async function savePositionSlot(index: 0 | 1 | 2) {
   const pos = tauriService.isNative
     ? await tauriService.outerPosition()
-    : { x: 120 + index * 240, y: 80 + index * 60 };
+    : (get(prefs).lastPosition ?? { x: 120 + index * 240, y: 80 + index * 60 });
   const anchorKey = (`slot-${index + 1}`) as 'slot-1' | 'slot-2' | 'slot-3';
   updatePrefs((draft) => {
     const nextSlots: [

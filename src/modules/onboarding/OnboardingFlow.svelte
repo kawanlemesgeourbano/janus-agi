@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import MascotCanvas from '../avatar/MascotCanvas.svelte';
+  import { BotEngine } from '../avatar/avatar';
   import { setupLogo, type LogoController } from '../avatar/logo';
   import Button from '../../components/common/Button.svelte';
   import {
@@ -12,6 +13,7 @@
   import { supabaseService } from '../../services/supabase';
   import { tauriService } from '../../services/tauri';
   import {
+    activeModal,
     authUser,
     botEngine,
     completeOnboardingPreferences,
@@ -64,6 +66,7 @@
   }
 
   let logoCanvas: HTMLCanvasElement | undefined = $state();
+  let easterCanvas: HTMLCanvasElement | undefined = $state();
   let logoCtrl: LogoController | null = null;
   let introPhase = $state<IntroPhase>('aurora');
   let view = $state<AuthView>('choice');
@@ -83,20 +86,30 @@
   let canConfirmNow = $state(false);
   let resendCooldown = $state(0);
   let resolvedSector = $state<SectorId>('producao');
+  let arrowHover = $state(false);
+  let easterEggActive = $state(false);
 
   let fontTipVisible = $state(false);
   let fontTipTimer = 0;
   let introTimers: number[] = [];
+  let logoLoopTimer = 0;
+  let easterEggTimer = 0;
+  let easterEggHideTimer = 0;
+  let easterRaf = 0;
+  let idleEmoteTimer = 0;
   let greetingTimer = 0;
   let cooldownInterval = 0;
   let sectorLookupTimer = 0;
   let sectorLookupSeq = 0;
+  let passwordReactedReady = false;
 
   let effectiveName = $derived(($prefs.name || $authUser?.displayName || $systemName || '').trim());
+  let shortUserName = $derived(effectiveName ? effectiveName.split(/\s+/).slice(0, 2).join(' ') : '');
+  let oiSpeech = $derived(shortUserName ? `Oi, ${shortUserName}!` : 'Oi!');
   let welcomeSalutation = $derived(
-    effectiveName
-      ? `${isFeminineName(effectiveName) ? 'Bem-vinda' : 'Bem-vindo'}, ${effectiveName.split(/\s+/).slice(0, 2).join(' ')}!`
-      : 'Bem-vindo!'
+    shortUserName
+      ? `${isFeminineName(effectiveName) ? 'Bem-vinda' : 'Bem-vindo'} ao Janus!`
+      : 'Boas-vindas ao Janus!'
   );
 
   let passwordsTyped = $derived(password.length > 0 && confirmPassword.length > 0);
@@ -117,8 +130,72 @@
     }
   }
 
+  function startLogoLoop() {
+    window.clearInterval(logoLoopTimer);
+    logoCtrl?.play();
+    logoLoopTimer = window.setInterval(() => {
+      if ($onboardingStage === 'welcome' && !document.hidden) {
+        logoCtrl?.play();
+      }
+    }, 12500);
+  }
+
+  function scheduleEasterEgg() {
+    window.clearTimeout(easterEggTimer);
+    window.clearTimeout(easterEggHideTimer);
+    cancelAnimationFrame(easterRaf);
+    easterEggActive = false;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    easterEggTimer = window.setTimeout(() => {
+      if ($onboardingStage === 'welcome' && view === 'choice') {
+        triggerEasterEggWalk();
+      }
+    }, 60000);
+  }
+
+  function triggerEasterEggWalk() {
+    easterEggActive = true;
+    Sound.play('easterEgg');
+    const runner = new BotEngine();
+    runner.greet(9.5);
+    runner.lookX = 0.35;
+    runner.lookY = -0.25;
+    let last = performance.now();
+    const tick = (now: number) => {
+      if (!easterEggActive) return;
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      runner.update(dt);
+      const ctx = easterCanvas?.getContext('2d');
+      if (ctx && easterCanvas) {
+        ctx.clearRect(0, 0, easterCanvas.width, easterCanvas.height);
+        runner.draw(ctx, easterCanvas.width, easterCanvas.height);
+      }
+      easterRaf = requestAnimationFrame(tick);
+    };
+    requestAnimationFrame((t) => {
+      last = t;
+      easterRaf = requestAnimationFrame(tick);
+    });
+    easterEggHideTimer = window.setTimeout(() => {
+      easterEggActive = false;
+      cancelAnimationFrame(easterRaf);
+    }, 9200);
+  }
+
+  function startIdleLoginEmotes() {
+    window.clearInterval(idleEmoteTimer);
+    idleEmoteTimer = window.setInterval(() => {
+      if ($onboardingStage === 'welcome' && view !== 'choice' && !busy && !document.hidden) {
+        const pool = ['curious', 'wink', 'happy', 'idea'];
+        botEngine.triggerEmote(pool[Math.floor(Math.random() * pool.length)]);
+      }
+    }, 11000);
+  }
+
   function startSplash() {
     clearIntroTimers();
+    Sound.play('startup');
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       introPhase = 'ready';
       botEngine.greet(5.5);
@@ -126,21 +203,18 @@
     }
     introPhase = 'aurora';
     introTimers.push(
-      // 1. Long blue aurora rises first, then Janus emerges with a long warm wave
       window.setTimeout(() => {
         introPhase = 'wave';
         botEngine.greet(5.8);
         Sound.play('wave');
-      }, 1150),
-      // 2. Janus logo glides into view and plays its full animation
+      }, 1100),
       window.setTimeout(() => {
         introPhase = 'logo';
-        logoCtrl?.play();
-      }, 3350),
-      // 3. Settle gracefully and reveal GI Geotecnologia + access choices
+        startLogoLoop();
+      }, 3150),
       window.setTimeout(() => {
         introPhase = 'ready';
-      }, 5400)
+      }, 5100)
     );
   }
 
@@ -148,7 +222,7 @@
     if (introPhase !== 'ready') {
       clearIntroTimers();
       introPhase = 'ready';
-      logoCtrl?.play();
+      startLogoLoop();
     }
   }
 
@@ -202,12 +276,18 @@
         void initLogoCanvas(false);
       }
       if (prevStage && prevStage !== 'welcome') {
+        view = 'choice';
         startSplash();
+        scheduleEasterEgg();
       }
     } else if (stage === 'preferences') {
+      window.clearTimeout(easterEggTimer);
+      easterEggActive = false;
       if (prevStage !== 'preferences') {
         prefStep = 'name';
         fontTipVisible = false;
+        botEngine.triggerEmote('curious');
+        Sound.play('softAppear');
       }
       const defaultName = ($prefs.name || $authUser?.displayName || $systemName || '').trim();
       if (!$prefs.name && defaultName) {
@@ -223,10 +303,17 @@
   onMount(() => {
     void initLogoCanvas(false);
     startSplash();
+    scheduleEasterEgg();
+    startIdleLoginEmotes();
   });
 
   onDestroy(() => {
     clearIntroTimers();
+    window.clearInterval(logoLoopTimer);
+    window.clearTimeout(easterEggTimer);
+    window.clearTimeout(easterEggHideTimer);
+    cancelAnimationFrame(easterRaf);
+    window.clearInterval(idleEmoteTimer);
     window.clearTimeout(greetingTimer);
     window.clearTimeout(fontTipTimer);
     window.clearInterval(cooldownInterval);
@@ -241,6 +328,13 @@
     errorMsg = '';
     infoMsg = '';
     canConfirmNow = false;
+    passwordReactedReady = false;
+    if (next === 'choice') {
+      scheduleEasterEgg();
+    } else {
+      window.clearTimeout(easterEggTimer);
+      easterEggActive = false;
+    }
     if (next === 'reset') {
       resetStep = 'request';
       otpCode = '';
@@ -250,6 +344,7 @@
       otpCode = '';
     } else if (next === 'login' || next === 'signup') {
       confirmPassword = '';
+      botEngine.triggerEmote(next === 'signup' ? 'idea' : 'happy');
     }
     Sound.play('navigate');
   }
@@ -261,16 +356,42 @@
     startLocalAccount();
   }
 
+  function handlePasswordInput(val: string) {
+    password = val;
+    if (val.length > 0 && val.length < 6) {
+      passwordReactedReady = false;
+      botEngine.triggerEmote(showPassword ? 'curious' : 'shy');
+    } else if (val.length >= 6 && !passwordReactedReady) {
+      passwordReactedReady = true;
+      reactMascot('proud', 'wink');
+    }
+  }
+
+  function handlePasswordBlur() {
+    if (password.length >= 6) {
+      botEngine.triggerEmote('happy');
+    }
+  }
+
+  function handleConfirmPasswordInput(val: string) {
+    confirmPassword = val;
+    if (val.length >= 6 && val === password) {
+      reactMascot('celebrate', 'happy');
+    } else if (val.length >= password.length && val !== password) {
+      botEngine.triggerEmote('concerned');
+    }
+  }
+
   function advanceFromName() {
     window.clearTimeout(greetingTimer);
     prefStep = 'greeting';
-    botEngine.greet(3.2);
-    Sound.play('celebrate');
-    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 450 : 1850;
+    botEngine.greet(4.8);
+    Sound.play('wave');
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 800 : 3900;
     greetingTimer = window.setTimeout(() => {
       if (prefStep === 'greeting') {
         prefStep = 'visual';
-        Sound.play('navigate');
+        Sound.play('softAppear');
       }
     }, delay);
   }
@@ -278,7 +399,7 @@
   function advanceFromGreeting() {
     window.clearTimeout(greetingTimer);
     prefStep = 'visual';
-    Sound.play('navigate');
+    Sound.play('softAppear');
   }
 
   function previewFont(presetId: FontPreset) {
@@ -444,9 +565,10 @@
     completeOnboardingPreferences(resolvedSector || 'producao');
   }
 
-  function returnToApp() {
-    onboardingStage.set('done');
-    Sound.play('navigate');
+  function openAboutInfo(e: MouseEvent) {
+    e.stopPropagation();
+    activeModal.set('about');
+    reactMascot('proud', 'navigate');
   }
 </script>
 
@@ -471,9 +593,18 @@
         <div class="aurora-ring"></div>
       </div>
 
+      <!-- 1-minute Easter Egg: mini Janus strolling along the bottom waving -->
+      {#if easterEggActive}
+        <div class="easter-egg-track" aria-hidden="true">
+          <div class="easter-egg-walker">
+            <canvas bind:this={easterCanvas} width="96" height="96"></canvas>
+          </div>
+        </div>
+      {/if}
+
       <div class="welcome-layout">
-        <div class="onboarding-card">
-          <div class={['onboarding-hero', introPhase !== 'ready' ? 'hero-splash' : 'hero-settled']}>
+        <div class={['onboarding-card', view !== 'choice' && 'is-auth-card']}>
+          <div class={['onboarding-hero', introPhase !== 'ready' ? 'hero-splash' : 'hero-settled', view !== 'choice' && 'hero-compact']}>
             <div class={['onboarding-mascot-wrap', introPhase !== 'aurora' && 'emerged']}>
               <div class="mascot-halo" aria-hidden="true"></div>
               <MascotCanvas />
@@ -493,332 +624,364 @@
                 }}
               ></canvas>
             </div>
-            <p class={['onboarding-tagline', introPhase === 'ready' && 'shown']}>GI Geotecnologia</p>
+            {#if view === 'choice'}
+              <p class={['onboarding-tagline', introPhase === 'ready' && 'shown']}>Assistente corporativo</p>
+            {/if}
           </div>
 
           <div class={['onboarding-reveal', introPhase === 'ready' && 'visible']}>
             {#if view === 'choice'}
               <div class="onboarding-choices">
-                <p class="choice-heading">Como deseja acessar?</p>
+                <h2 class="welcome-greeting-heading">Boas-vindas!</h2>
 
                 <button
-                  id="choose-supabase-login"
+                  id="choose-access-janus"
                   type="button"
-                  class="choice-card choice-primary"
+                  class={['access-hero-btn', arrowHover && 'arrow-hot']}
                   onclick={() => {
                     switchAuthView('login');
-                    reactMascot('curious');
+                    reactMascot('happy');
                   }}
                 >
                   <span class="choice-sweep" aria-hidden="true"></span>
-                  <span class="choice-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+                  <span class="access-btn-label">Acessar</span>
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <span
+                    class="access-arrow-badge"
+                    aria-hidden="true"
+                    onmouseenter={() => (arrowHover = true)}
+                    onmouseleave={() => (arrowHover = false)}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M5 12h14M13 6l6 6-6 6" />
                     </svg>
                   </span>
-                  <span class="choice-copy">
-                    <strong>Fazer Login</strong>
-                  </span>
-                  <span class="choice-arrow" aria-hidden="true">→</span>
                 </button>
-
-                <button
-                  id="choose-local-account"
-                  type="button"
-                  class="choice-card"
-                  onclick={chooseLocal}
-                >
-                  <span class="choice-sweep" aria-hidden="true"></span>
-                  <span class="choice-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                      <rect x="3" y="4" width="18" height="12" rx="2" />
-                      <path d="M8 20h8M12 16v4" />
-                    </svg>
-                  </span>
-                  <span class="choice-copy">
-                    <strong>Conta Local</strong>
-                  </span>
-                  <span class="choice-arrow" aria-hidden="true">→</span>
-                </button>
-
-                {#if $prefs.onboardingCompleted}
-                  <Button variant="ghost" style="width:100%;margin-top:2px;" onclick={returnToApp}>
-                    ← Voltar ao Janus
-                  </Button>
-                {/if}
               </div>
             {:else}
-              <form class="auth-form" onsubmit={handleAuthSubmit}>
-                {#if view === 'confirm'}
-                  <div class="reset-header">
-                    <strong>Confirmar e-mail</strong>
-                    <small>Digite o código de 6 dígitos enviado para <b>{email || 'seu e-mail'}</b>.</small>
-                  </div>
-                {:else if view === 'reset'}
-                  <div class="reset-header">
-                    <strong>Recuperar senha</strong>
-                    <small>
-                      {resetStep === 'request'
-                        ? 'Informe seu e-mail para receber o código de redefinição.'
-                        : `Informe o código recebido em ${email.trim() || 'seu e-mail'} e escolha sua nova senha.`}
-                    </small>
-                  </div>
-                {:else}
-                  <div class="auth-mode-tabs" role="tablist" aria-label="Modo de login">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={view === 'login'}
-                      class={[view === 'login' && 'active']}
-                      onclick={() => switchAuthView('login')}
-                    >
-                      Entrar
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={view === 'signup'}
-                      class={[view === 'signup' && 'active']}
-                      onclick={() => switchAuthView('signup')}
-                    >
-                      Criar conta
-                    </button>
-                  </div>
-                {/if}
-
-                {#if !supabaseService.isConfigured}
-                  <p class="auth-notice" role="status">
-                    Serviço de login indisponível neste build. Você pode continuar com Conta Local.
-                  </p>
-                {/if}
-
-                {#if view === 'signup'}
-                  <label class="field-label" style="margin-top:4px;" for="auth-name">NOME DE EXIBIÇÃO (OPCIONAL)</label>
-                  <input
-                    id="auth-name"
-                    type="text"
-                    maxlength="100"
-                    autocomplete="name"
-                    placeholder="Como o Janus deve chamar você"
-                    bind:value={displayName}
-                  />
-                {/if}
-
-                <label class="field-label" style="margin-top:6px;" for="auth-email">E-MAIL</label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  autocomplete="email"
-                  placeholder="nome@empresa.com"
-                  bind:value={email}
-                />
-
-                {#if view === 'confirm' || (view === 'reset' && resetStep === 'verify')}
-                  <label class="field-label" style="margin-top:6px;" for="auth-otp">CÓDIGO DE 6 DÍGITOS</label>
-                  <input
-                    id="auth-otp"
-                    type="text"
-                    inputmode="numeric"
-                    maxlength="8"
-                    required
-                    autocomplete="one-time-code"
-                    placeholder="000000"
-                    class="otp-input"
-                    bind:value={otpCode}
-                  />
-                {/if}
-
-                {#if view === 'login' || view === 'signup' || (view === 'reset' && resetStep === 'verify')}
-                  <div class="password-label-row">
-                    <label class="field-label" style="margin:0;" for="auth-password">
-                      {view === 'reset' ? 'NOVA SENHA' : 'SENHA'}
-                    </label>
-                    {#if view === 'login'}
+              {#key view}
+                <form class="auth-form auth-step-enter" onsubmit={handleAuthSubmit}>
+                  {#if view === 'confirm'}
+                    <div class="reset-header">
+                      <strong>Confirmar e-mail</strong>
+                      <small>Digite o código de 6 dígitos enviado para <b>{email || 'seu e-mail'}</b>.</small>
+                    </div>
+                  {:else if view === 'reset'}
+                    <div class="reset-header">
+                      <strong>Recuperar senha</strong>
+                      <small>
+                        {resetStep === 'request'
+                          ? 'Informe seu e-mail para receber o código de redefinição.'
+                          : `Informe o código recebido em ${email.trim() || 'seu e-mail'} e escolha sua nova senha.`}
+                      </small>
+                    </div>
+                  {:else}
+                    <div class="auth-mode-tabs" role="tablist" aria-label="Modo de acesso">
                       <button
-                        id="auth-forgot-link"
                         type="button"
-                        class="inline-link"
-                        onclick={() => switchAuthView('reset')}
+                        role="tab"
+                        aria-selected={view === 'login'}
+                        class={[view === 'login' && 'active']}
+                        onclick={() => switchAuthView('login')}
                       >
-                        Esqueci minha senha
+                        Entrar
                       </button>
-                    {/if}
-                  </div>
-                  <div class="password-input-wrap">
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minlength="6"
-                      autocomplete={view === 'login' ? 'current-password' : 'new-password'}
-                      placeholder="Mínimo 6 caracteres"
-                      bind:value={password}
-                    />
-                    <button
-                      type="button"
-                      class="password-eye"
-                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                      onclick={() => {
-                        showPassword = !showPassword;
-                      }}
-                    >
-                      {showPassword ? 'Ocultar' : 'Ver'}
-                    </button>
-                  </div>
-                {/if}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={view === 'signup'}
+                        class={[view === 'signup' && 'active']}
+                        onclick={() => switchAuthView('signup')}
+                      >
+                        Criar conta
+                      </button>
+                    </div>
+                  {/if}
 
-                {#if view === 'signup' || (view === 'reset' && resetStep === 'verify')}
-                  <label class="field-label" style="margin-top:6px;" for="auth-confirm-password">
-                    {view === 'reset' ? 'CONFIRMAR NOVA SENHA' : 'CONFIRMAR SENHA'}
-                  </label>
-                  <div class="password-input-wrap">
-                    <input
-                      id="auth-confirm-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minlength="6"
-                      autocomplete="new-password"
-                      placeholder="Repita a senha"
-                      class={[passwordMismatch && 'input-invalid', passwordsMatch && 'input-valid']}
-                      bind:value={confirmPassword}
-                    />
-                  </div>
-                  {#if passwordsTyped}
-                    <p class={['password-match-hint', passwordsMatch ? 'ok' : 'bad']} role="status">
-                      {passwordsMatch ? '✓ As senhas coincidem' : '✗ As senhas não coincidem'}
+                  {#if !supabaseService.isConfigured}
+                    <p class="auth-notice" role="status">
+                      Serviço online indisponível neste build. Use Conta Local para continuar.
                     </p>
                   {/if}
-                {/if}
 
-                {#if errorMsg}
-                  <p class="auth-error" role="alert">{errorMsg}</p>
-                {/if}
-
-                {#if infoMsg}
-                  <p class="auth-success" role="status">{infoMsg}</p>
-                {/if}
-
-                {#if canConfirmNow}
-                  <button
-                    type="button"
-                    class="inline-link"
-                    style="align-self:flex-start;margin-top:4px;"
-                    onclick={() => switchAuthView('confirm')}
-                  >
-                    Inserir código de confirmação / Reenviar e-mail →
-                  </button>
-                {/if}
-
-                {#if view === 'confirm'}
-                  <div class="confirm-helper-row">
+                  {#if view === 'signup'}
                     <button
                       type="button"
-                      class="inline-link"
-                      disabled={busy || resendCooldown > 0}
-                      onclick={() => void handleResendConfirmation()}
-                    >
-                      {resendCooldown > 0
-                        ? `Reenviar confirmação (${resendCooldown}s)`
-                        : 'Reenviar e-mail de confirmação'}
-                    </button>
-                    <button
-                      type="button"
-                      class="inline-link"
+                      class="local-account-banner"
                       disabled={busy}
-                      onclick={() => switchAuthView('login')}
+                      onclick={chooseLocal}
                     >
-                      Já confirmei no link → Entrar
+                      <span>Usar Conta Local</span>
+                      <span aria-hidden="true">→</span>
                     </button>
+
+                    <div class="auth-field auth-stagger-1">
+                      <label class="field-label" style="margin-top:4px;" for="auth-name">NOME DE EXIBIÇÃO (OPCIONAL)</label>
+                      <input
+                        id="auth-name"
+                        type="text"
+                        maxlength="100"
+                        autocomplete="name"
+                        placeholder="Como o Janus deve chamar você"
+                        onfocus={() => botEngine.triggerEmote('listening')}
+                        bind:value={displayName}
+                      />
+                    </div>
+                  {/if}
+
+                  <div class="auth-field auth-stagger-2">
+                    <label class="field-label" style="margin-top:6px;" for="auth-email">E-MAIL</label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      required
+                      autocomplete="email"
+                      placeholder="nome@empresa.com"
+                      onfocus={() => botEngine.triggerEmote('curious')}
+                      bind:value={email}
+                    />
                   </div>
-                {:else if view === 'reset'}
-                  <div class="confirm-helper-row">
-                    {#if resetStep === 'request'}
-                      <button
-                        type="button"
-                        class="inline-link"
-                        onclick={() => {
-                          resetStep = 'verify';
-                          errorMsg = '';
-                        }}
-                      >
-                        Já tenho o código de 6 dígitos
-                      </button>
-                    {:else}
+
+                  {#if view === 'confirm' || (view === 'reset' && resetStep === 'verify')}
+                    <div class="auth-field auth-stagger-2">
+                      <label class="field-label" style="margin-top:6px;" for="auth-otp">CÓDIGO DE 6 DÍGITOS</label>
+                      <input
+                        id="auth-otp"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="8"
+                        required
+                        autocomplete="one-time-code"
+                        placeholder="000000"
+                        class="otp-input"
+                        bind:value={otpCode}
+                      />
+                    </div>
+                  {/if}
+
+                  {#if view === 'login' || view === 'signup' || (view === 'reset' && resetStep === 'verify')}
+                    <div class="auth-field auth-stagger-3">
+                      <div class="password-label-row">
+                        <label class="field-label" style="margin:0;" for="auth-password">
+                          {view === 'reset' ? 'NOVA SENHA' : 'SENHA'}
+                        </label>
+                        {#if view === 'login'}
+                          <button
+                            id="auth-forgot-link"
+                            type="button"
+                            class="inline-link"
+                            onclick={() => switchAuthView('reset')}
+                          >
+                            Esqueci minha senha
+                          </button>
+                        {/if}
+                      </div>
+                      <div class="password-input-wrap">
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minlength="6"
+                          autocomplete={view === 'login' ? 'current-password' : 'new-password'}
+                          placeholder="Mínimo 6 caracteres"
+                          value={password}
+                          onfocus={() => botEngine.triggerEmote(showPassword ? 'curious' : 'shy')}
+                          oninput={(e) => handlePasswordInput((e.currentTarget as HTMLInputElement).value)}
+                          onblur={handlePasswordBlur}
+                        />
+                        <button
+                          type="button"
+                          class="password-eye"
+                          aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                          onclick={() => {
+                            showPassword = !showPassword;
+                            reactMascot(showPassword ? 'surprised' : 'wink', 'toggle');
+                          }}
+                        >
+                          {showPassword ? 'Ocultar' : 'Ver'}
+                        </button>
+                      </div>
+                    </div>
+                  {/if}
+
+                  {#if view === 'signup' || (view === 'reset' && resetStep === 'verify')}
+                    <div class="auth-field auth-stagger-4">
+                      <label class="field-label" style="margin-top:6px;" for="auth-confirm-password">
+                        {view === 'reset' ? 'CONFIRMAR NOVA SENHA' : 'CONFIRMAR SENHA'}
+                      </label>
+                      <div class="password-input-wrap">
+                        <input
+                          id="auth-confirm-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minlength="6"
+                          autocomplete="new-password"
+                          placeholder="Repita a senha"
+                          class={[passwordMismatch && 'input-invalid', passwordsMatch && 'input-valid']}
+                          value={confirmPassword}
+                          oninput={(e) => handleConfirmPasswordInput((e.currentTarget as HTMLInputElement).value)}
+                        />
+                      </div>
+                      {#if passwordsTyped}
+                        <p class={['password-match-hint', passwordsMatch ? 'ok' : 'bad']} role="status">
+                          {passwordsMatch ? '✓ As senhas coincidem' : '✗ As senhas não coincidem'}
+                        </p>
+                      {/if}
+                    </div>
+                  {/if}
+
+                  {#if errorMsg}
+                    <p class="auth-error" role="alert">{errorMsg}</p>
+                  {/if}
+
+                  {#if infoMsg}
+                    <p class="auth-success" role="status">{infoMsg}</p>
+                  {/if}
+
+                  {#if canConfirmNow}
+                    <button
+                      type="button"
+                      class="inline-link"
+                      style="align-self:flex-start;margin-top:4px;"
+                      onclick={() => switchAuthView('confirm')}
+                    >
+                      Inserir código de confirmação / Reenviar e-mail →
+                    </button>
+                  {/if}
+
+                  {#if view === 'confirm'}
+                    <div class="confirm-helper-row">
                       <button
                         type="button"
                         class="inline-link"
                         disabled={busy || resendCooldown > 0}
-                        onclick={() => void handleResendRecovery()}
+                        onclick={() => void handleResendConfirmation()}
                       >
                         {resendCooldown > 0
-                          ? `Reenviar código (${resendCooldown}s)`
-                          : 'Reenviar código'}
+                          ? `Reenviar confirmação (${resendCooldown}s)`
+                          : 'Reenviar e-mail de confirmação'}
                       </button>
-                    {/if}
-                  </div>
-                {/if}
+                      <button
+                        type="button"
+                        class="inline-link"
+                        disabled={busy}
+                        onclick={() => switchAuthView('login')}
+                      >
+                        Já confirmei no link → Entrar
+                      </button>
+                    </div>
+                  {:else if view === 'reset'}
+                    <div class="confirm-helper-row">
+                      {#if resetStep === 'request'}
+                        <button
+                          type="button"
+                          class="inline-link"
+                          onclick={() => {
+                            resetStep = 'verify';
+                            errorMsg = '';
+                          }}
+                        >
+                          Já tenho o código de 6 dígitos
+                        </button>
+                      {:else}
+                        <button
+                          type="button"
+                          class="inline-link"
+                          disabled={busy || resendCooldown > 0}
+                          onclick={() => void handleResendRecovery()}
+                        >
+                          {resendCooldown > 0
+                            ? `Reenviar código (${resendCooldown}s)`
+                            : 'Reenviar código'}
+                        </button>
+                      {/if}
+                    </div>
+                  {/if}
 
-                <div class="auth-actions">
-                  <Button
-                    id="auth-submit"
-                    type="submit"
-                    variant="primary"
-                    disabled={busy ||
-                      !supabaseService.isConfigured ||
-                      ((view === 'signup' || (view === 'reset' && resetStep === 'verify')) && passwordMismatch)}
-                  >
-                    {#if busy}
-                      Aguarde…
-                    {:else if view === 'login'}
-                      Entrar no Janus
-                    {:else if view === 'signup'}
-                      Criar conta
-                    {:else if view === 'confirm'}
-                      Confirmar código e entrar
-                    {:else if resetStep === 'request'}
-                      Enviar código de recuperação
-                    {:else}
-                      Redefinir senha e entrar
-                    {/if}
-                  </Button>
-                  <div class="auth-secondary-row">
+                  <div class="auth-actions">
                     <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onclick={() =>
-                        switchAuthView(view === 'reset' || view === 'confirm' ? 'login' : 'choice')}
+                      id="auth-submit"
+                      type="submit"
+                      variant="primary"
+                      disabled={busy ||
+                        !supabaseService.isConfigured ||
+                        ((view === 'signup' || (view === 'reset' && resetStep === 'verify')) && passwordMismatch)}
                     >
-                      {view === 'reset' || view === 'confirm' ? '← Voltar para entrar' : '← Voltar'}
+                      {#if busy}
+                        Aguarde…
+                      {:else if view === 'login'}
+                        Entrar no Janus
+                      {:else if view === 'signup'}
+                        Criar conta
+                      {:else if view === 'confirm'}
+                        Confirmar código e entrar
+                      {:else if resetStep === 'request'}
+                        Enviar código de recuperação
+                      {:else}
+                        Redefinir senha e entrar
+                      {/if}
                     </Button>
-                    <Button variant="ghost" disabled={busy} onclick={chooseLocal}>
-                      Usar Conta Local
-                    </Button>
+
+                    {#if view === 'login'}
+                      <button
+                        id="choose-local-account"
+                        type="button"
+                        class="local-account-banner"
+                        disabled={busy}
+                        onclick={chooseLocal}
+                      >
+                        <span>Usar Conta Local</span>
+                        <span aria-hidden="true">→</span>
+                      </button>
+                    {:else if view === 'reset' || view === 'confirm'}
+                      <div class="auth-secondary-row">
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onclick={() => switchAuthView('login')}
+                        >
+                          ← Voltar para entrar
+                        </Button>
+                        <Button variant="ghost" disabled={busy} onclick={chooseLocal}>
+                          Usar Conta Local
+                        </Button>
+                      </div>
+                    {/if}
                   </div>
-                </div>
-              </form>
+                </form>
+              {/key}
             {/if}
           </div>
         </div>
 
         <footer class={['onboarding-bottom-bar', introPhase === 'ready' && 'visible']}>
-          <span></span>
+          <span class="footer-spacer" aria-hidden="true"></span>
           <img class="gi-logo" src="./gi-logo.png" alt="GI Geotecnologia" width="38" height="34" decoding="async" />
-          <span class="onboarding-version">Janus {APP_VERSION}</span>
+          <button
+            type="button"
+            class="release-button onboarding-version"
+            aria-label={`Sobre o Janus ${APP_VERSION}`}
+            onclick={openAboutInfo}
+          >
+            Janus {APP_VERSION}
+          </button>
         </footer>
       </div>
     {:else if $onboardingStage === 'preferences'}
       <div class="wizard-shell">
+        <div class="gentle-blue-orb" aria-hidden="true"></div>
+
         {#if prefStep === 'name'}
           {#key 'step-name'}
             <form
-              class="wizard-card wizard-centered step-enter"
+              class="wizard-card wizard-centered step-enter-slow"
               onsubmit={(e) => {
                 e.preventDefault();
                 advanceFromName();
               }}
             >
               <div class="wizard-mascot">
+                <div class="mascot-halo" aria-hidden="true"></div>
                 <MascotCanvas />
               </div>
               <label class="wizard-title" for="onboarding-display-name">Como devo te chamar?</label>
@@ -846,7 +1009,8 @@
           {/key}
         {:else if prefStep === 'greeting'}
           {#key 'step-greeting'}
-            <button type="button" class="wizard-card wizard-centered greeting-stage step-enter" onclick={advanceFromGreeting}>
+            <button type="button" class="wizard-card wizard-centered greeting-stage step-enter-slow" onclick={advanceFromGreeting}>
+              <div class="janus-speech-pill">{oiSpeech}</div>
               <div class="wizard-mascot wizard-mascot-large">
                 <div class="mascot-halo" aria-hidden="true"></div>
                 <MascotCanvas />
@@ -856,7 +1020,7 @@
           {/key}
         {:else if prefStep === 'visual'}
           {#key 'step-visual'}
-            <div class="wizard-card wizard-panel step-enter">
+            <div class="wizard-card wizard-panel step-enter-slow">
               <div class="wizard-head">
                 <span class="wizard-dots" aria-hidden="true">
                   <i class="active"></i><i></i>
@@ -963,7 +1127,7 @@
                   onclick={() => {
                     restorePreviewFont();
                     prefStep = 'name';
-                    Sound.play('navigate');
+                    Sound.play('softAppear');
                   }}
                 >
                   ←
@@ -974,7 +1138,7 @@
                   onclick={() => {
                     restorePreviewFont();
                     prefStep = 'extras';
-                    Sound.play('navigate');
+                    Sound.play('softAppear');
                   }}
                 >
                   <span>Avançar</span>
@@ -987,12 +1151,12 @@
           {/key}
         {:else if prefStep === 'extras'}
           {#key 'step-extras'}
-            <div class="wizard-card wizard-panel step-enter">
+            <div class="wizard-card wizard-panel step-enter-slow">
               <div class="wizard-head">
                 <span class="wizard-dots" aria-hidden="true">
                   <i></i><i class="active"></i>
                 </span>
-                <h2>Quer fazer algum outro ajuste?</h2>
+                <h2>Algum outro ajuste?</h2>
               </div>
 
               <div class="prefs-section">
@@ -1059,9 +1223,9 @@
 
                 <label class="toggle">
                   <span>
-                    <strong>Nunca minimizar a tela</strong>
+                    <strong>Desativar modo compacto</strong>
                     {#if $prefs.showHelp}
-                      <small>Mantém o painel sempre aberto mesmo ao tirar o mouse.</small>
+                      <small>Impede que o Janus fique reduzido ao modo pequeno automaticamente.</small>
                     {/if}
                   </span>
                   <input
@@ -1083,7 +1247,7 @@
                   aria-label="Voltar"
                   onclick={() => {
                     prefStep = 'visual';
-                    Sound.play('navigate');
+                    Sound.play('softAppear');
                   }}
                 >
                   ←
@@ -1103,6 +1267,19 @@
             </div>
           {/key}
         {/if}
+
+        <footer class="onboarding-bottom-bar visible">
+          <span class="footer-spacer" aria-hidden="true"></span>
+          <img class="gi-logo" src="./gi-logo.png" alt="GI Geotecnologia" width="38" height="34" decoding="async" />
+          <button
+            type="button"
+            class="release-button onboarding-version"
+            aria-label={`Sobre o Janus ${APP_VERSION}`}
+            onclick={openAboutInfo}
+          >
+            Janus {APP_VERSION}
+          </button>
+        </footer>
 
         <!-- Bottom rising notice when user switches font -->
         <div class={['font-bottom-tip', fontTipVisible && 'visible']} role="status" aria-live="polite">
@@ -1239,6 +1416,52 @@
     transform: translate(-50%, -68%) scale(1.7);
   }
 
+  /* 1-minute Easter Egg strolling Janus */
+  .easter-egg-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 48px;
+    height: 70px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .easter-egg-walker {
+    position: absolute;
+    bottom: 0;
+    left: -80px;
+    width: 66px;
+    height: 66px;
+    animation: janus-easter-stroll 9s linear forwards;
+  }
+
+  .easter-egg-walker canvas {
+    width: 66px;
+    height: 66px;
+    display: block;
+    animation: janus-easter-bob 0.6s ease-in-out infinite;
+  }
+
+  @keyframes janus-easter-stroll {
+    0% {
+      transform: translateX(0);
+    }
+    100% {
+      transform: translateX(calc(100vw + 150px));
+    }
+  }
+
+  @keyframes janus-easter-bob {
+    0%, 100% {
+      transform: translateY(0) rotate(-3deg);
+    }
+    50% {
+      transform: translateY(-5px) rotate(4deg);
+    }
+  }
+
   .welcome-layout {
     position: relative;
     z-index: 1;
@@ -1253,9 +1476,13 @@
     max-width: 396px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     margin: auto;
     padding: 10px 0 14px;
+  }
+
+  .onboarding-card.is-auth-card {
+    gap: 10px;
   }
 
   .onboarding-hero {
@@ -1275,6 +1502,15 @@
 
   .onboarding-hero.hero-settled {
     transform: translateY(0) scale(1);
+  }
+
+  .onboarding-hero.hero-compact .onboarding-mascot-wrap.emerged {
+    transform: scale(0.96);
+  }
+
+  .onboarding-hero.hero-compact .onboarding-logo-wrap {
+    width: 158px;
+    height: 48px;
   }
 
   .onboarding-mascot-wrap {
@@ -1322,6 +1558,8 @@
     opacity: 0;
     transform: translateY(-22px) scale(0.9);
     transition:
+      width 0.35s ease,
+      height 0.35s ease,
       opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1),
       transform 0.95s cubic-bezier(0.16, 1, 0.3, 1);
   }
@@ -1380,124 +1618,103 @@
     pointer-events: auto;
   }
 
-  .choice-heading {
-    margin: 0 0 4px;
+  .welcome-greeting-heading {
+    margin: 0 0 6px;
     text-align: center;
-    font-size: 12px;
-    color: var(--ink-secondary);
-    font-weight: 600;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
   }
 
   .onboarding-choices {
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 10px;
   }
 
-  .choice-card {
+  .access-hero-btn {
     position: relative;
     overflow: hidden;
     width: 100%;
+    max-width: 290px;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    text-align: left;
-    padding: 13px 15px;
-    border-radius: var(--radius-md);
-    border: 1.5px solid var(--border-card);
-    background: var(--surface-card-strong);
-    color: var(--ink-primary);
-    box-shadow: 0 2px 10px rgba(10, 22, 32, 0.07);
+    padding: 12px 14px 12px 20px;
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, #3c627c, #294a63);
+    border: 1.5px solid #26455c;
+    color: #ffffff;
+    box-shadow: 0 6px 20px rgba(32, 66, 92, 0.24);
     transition:
-      transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
-      border-color 0.24s ease,
-      box-shadow 0.26s ease;
+      transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.28s ease,
+      border-color 0.24s ease;
+  }
+
+  .access-hero-btn:hover {
+    transform: translateY(-2px);
+    border-color: #62a5d6;
+    box-shadow: 0 10px 26px rgba(32, 66, 92, 0.34);
   }
 
   .choice-sweep {
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, rgba(60, 98, 124, 0.16), rgba(105, 166, 207, 0.24));
+    background: linear-gradient(90deg, rgba(114, 186, 235, 0.32), rgba(255, 255, 255, 0.14));
     transform: scaleX(0);
     transform-origin: left center;
-    transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 0.44s cubic-bezier(0.16, 1, 0.3, 1);
     pointer-events: none;
     z-index: 0;
   }
 
-  .choice-card:hover .choice-sweep,
-  .choice-card:focus-visible .choice-sweep {
+  .access-hero-btn:hover .choice-sweep,
+  .access-hero-btn:focus-visible .choice-sweep {
     transform: scaleX(1);
   }
 
-  .choice-card > :not(.choice-sweep) {
+  .access-btn-label {
     position: relative;
     z-index: 1;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
   }
 
-  .choice-card:hover {
-    transform: translateY(-1px);
-    border-color: var(--border-accent);
-    box-shadow: 0 8px 20px rgba(10, 22, 32, 0.12);
-  }
-
-  .choice-card.choice-primary {
-    background: linear-gradient(135deg, #3c627c, #2d4e66);
-    border-color: #29485d;
-    color: #ffffff;
-  }
-
-  .choice-card.choice-primary .choice-sweep {
-    background: linear-gradient(90deg, rgba(114, 186, 235, 0.3), rgba(255, 255, 255, 0.14));
-  }
-
-  .choice-card.choice-primary .choice-icon {
-    background: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
-  }
-
-  .choice-icon {
+  .access-arrow-badge {
+    position: relative;
+    z-index: 1;
     width: 34px;
     height: 34px;
-    border-radius: var(--radius-sm);
-    background: var(--accent-soft);
-    color: var(--accent);
+    border-radius: var(--radius-md);
+    background: rgba(255, 255, 255, 0.18);
     display: grid;
     place-items: center;
-    flex-shrink: 0;
-    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    transition:
+      transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      background 0.24s ease,
+      box-shadow 0.24s ease;
   }
 
-  .choice-card:hover .choice-icon {
-    transform: scale(1.06);
+  .access-hero-btn:hover .access-arrow-badge {
+    transform: translateX(3px);
+    background: rgba(255, 255, 255, 0.26);
   }
 
-  .choice-copy {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
+  .access-hero-btn.arrow-hot .access-arrow-badge {
+    transform: translateX(6px) scale(1.1);
+    background: #ffffff;
+    color: #294a63;
+    box-shadow: 0 0 14px rgba(154, 218, 255, 0.75);
   }
 
-  .choice-copy strong {
-    font-size: 12.5px;
-    font-weight: 700;
-  }
-
-  .choice-arrow {
-    font-size: 15px;
-    font-weight: 700;
-    opacity: 0.72;
-    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
-  }
-
-  .choice-card:hover .choice-arrow {
-    transform: translateX(5px);
-    opacity: 1;
-  }
-
-  /* Bottom bar matching main screen footer */
+  /* Locked 3-column bottom bar matching main screen footer */
   .onboarding-bottom-bar {
+    width: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
     align-items: center;
@@ -1505,6 +1722,7 @@
     padding: 6px 0 8px;
     border-top: 1px solid var(--border-subtle);
     flex-shrink: 0;
+    margin-top: auto;
     opacity: 0;
     transform: translateY(10px);
     transition: opacity 0.65s ease 0.25s, transform 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.22s;
@@ -1515,7 +1733,17 @@
     transform: translateY(0);
   }
 
+  .footer-spacer {
+    grid-column: 1;
+  }
+
+  .onboarding-bottom-bar .gi-logo {
+    grid-column: 2;
+    justify-self: center;
+  }
+
   .onboarding-version {
+    grid-column: 3;
     justify-self: end;
     font-size: 10px;
     font-weight: 650;
@@ -1531,16 +1759,50 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 16px 0 24px;
+    padding: 12px 0 0;
+  }
+
+  .gentle-blue-orb {
+    position: absolute;
+    left: 50%;
+    top: 32%;
+    width: 310px;
+    height: 310px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(82, 168, 236, 0.22) 0%,
+      rgba(60, 128, 192, 0.08) 48%,
+      rgba(60, 128, 192, 0) 74%
+    );
+    filter: blur(22px);
+    pointer-events: none;
+    animation: janus-orb-float 5.2s ease-in-out infinite;
+    z-index: 0;
+  }
+
+  @keyframes janus-orb-float {
+    0%, 100% {
+      transform: translate(-50%, -50%) scale(0.96);
+      opacity: 0.72;
+    }
+    50% {
+      transform: translate(-50%, -54%) scale(1.08);
+      opacity: 1;
+    }
   }
 
   .wizard-card {
+    position: relative;
+    z-index: 1;
     width: 100%;
-    max-width: 440px;
+    max-width: 444px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+    margin: auto;
+    padding-bottom: 12px;
   }
 
   .wizard-centered {
@@ -1549,18 +1811,20 @@
     max-width: 380px;
   }
 
-  .step-enter {
-    animation: wizard-slide-in 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
+  .step-enter-slow {
+    animation: wizard-slide-in-smooth 1.05s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
-  @keyframes wizard-slide-in {
-    from {
+  @keyframes wizard-slide-in-smooth {
+    0% {
       opacity: 0;
-      transform: translateY(26px) scale(0.97);
+      transform: translateY(30px) scale(0.96);
+      filter: blur(3px);
     }
-    to {
+    100% {
       opacity: 1;
       transform: translateY(0) scale(1);
+      filter: blur(0);
     }
   }
 
@@ -1572,8 +1836,46 @@
   }
 
   .wizard-mascot-large {
-    transform: scale(1.25);
-    margin-bottom: 14px;
+    transform: scale(1.26);
+    margin: 8px 0 14px;
+  }
+
+  .janus-speech-pill {
+    position: relative;
+    display: inline-block;
+    padding: 8px 18px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-card-strong);
+    border: 1.5px solid var(--border-accent);
+    color: var(--accent);
+    font-size: 16px;
+    font-weight: 700;
+    box-shadow: 0 8px 22px rgba(40, 88, 128, 0.16);
+    animation: speech-pop 0.72s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+  }
+
+  .janus-speech-pill::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: -6px;
+    width: 10px;
+    height: 10px;
+    background: var(--surface-card-strong);
+    border-right: 1.5px solid var(--border-accent);
+    border-bottom: 1.5px solid var(--border-accent);
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  @keyframes speech-pop {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.9);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
 
   .wizard-title {
@@ -1619,18 +1921,19 @@
   }
 
   .greeting-stage {
-    padding: 28px 16px;
+    padding: 24px 16px;
     border-radius: var(--radius-lg);
     cursor: pointer;
+    gap: 10px;
   }
 
   .greeting-hero-title {
     margin: 0;
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--ink-primary);
-    letter-spacing: -0.02em;
-    line-height: 1.25;
+    font-size: 18px;
+    font-weight: 650;
+    color: var(--ink-secondary);
+    letter-spacing: -0.01em;
+    line-height: 1.3;
   }
 
   .wizard-head {
@@ -1672,7 +1975,7 @@
     border: 1px solid var(--border-card);
     border-radius: var(--radius-lg);
     padding: 12px 14px;
-    box-shadow: 0 4px 16px rgba(10, 22, 32, 0.06);
+    box-shadow: 0 4px 18px rgba(10, 22, 32, 0.06);
   }
 
   .wizard-nav-row {
@@ -1726,7 +2029,7 @@
   .font-bottom-tip {
     position: fixed;
     left: 50%;
-    bottom: 18px;
+    bottom: 56px;
     transform: translate(-50%, 28px);
     opacity: 0;
     pointer-events: none;
@@ -1748,7 +2051,7 @@
     transform: translate(-50%, 0);
   }
 
-  /* Auth form */
+  /* Auth form & staggered field animations */
   .auth-form {
     display: flex;
     flex-direction: column;
@@ -1757,6 +2060,66 @@
     border: 1px solid var(--border-card);
     border-radius: var(--radius-lg);
     padding: 13px;
+    box-shadow: 0 6px 20px rgba(10, 22, 32, 0.08);
+  }
+
+  .auth-step-enter {
+    animation: auth-card-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @keyframes auth-card-in {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .auth-field {
+    display: flex;
+    flex-direction: column;
+    animation: auth-field-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .auth-stagger-1 { animation-delay: 0.04s; }
+  .auth-stagger-2 { animation-delay: 0.09s; }
+  .auth-stagger-3 { animation-delay: 0.14s; }
+  .auth-stagger-4 { animation-delay: 0.19s; }
+
+  @keyframes auth-field-rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .local-account-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 9px 12px;
+    margin: 4px 0 2px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-control);
+    background: var(--surface-control);
+    color: var(--accent);
+    font-size: 11.5px;
+    font-weight: 700;
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  }
+
+  .local-account-banner:hover:not(:disabled) {
+    background: var(--surface-control-hover);
+    border-color: var(--border-accent);
+    transform: translateY(-1px);
   }
 
   .auth-mode-tabs {
@@ -1775,7 +2138,7 @@
     padding: 6px 8px;
     border-radius: var(--radius-xs);
     color: var(--ink-muted);
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: background 0.18s ease, color 0.18s ease;
   }
 
   .auth-mode-tabs button.active {
@@ -1814,6 +2177,7 @@
     align-items: center;
     justify-content: space-between;
     margin-top: 6px;
+    margin-bottom: 5px;
   }
 
   .inline-link {
@@ -1922,7 +2286,7 @@
   .auth-actions {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     margin-top: 8px;
   }
 
@@ -1950,6 +2314,9 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
+    max-height: 196px;
+    overflow-y: auto;
+    padding-right: 2px;
   }
 
   .font-preset-card {
@@ -1957,7 +2324,7 @@
     flex-direction: column;
     gap: 2px;
     text-align: left;
-    padding: 10px 11px;
+    padding: 9px 10px;
     border-radius: var(--radius-sm);
     border: 1.5px solid var(--border-card);
     background: var(--surface-card-strong);
@@ -1970,12 +2337,12 @@
   }
 
   .font-preset-card strong {
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--ink-primary);
   }
 
   .font-preset-card small {
-    font-size: 9px;
+    font-size: 8.8px;
     color: var(--ink-muted);
     line-height: 1.35;
   }
@@ -1994,6 +2361,7 @@
   @media (prefers-reduced-motion: reduce) {
     .aurora-wave,
     .aurora-ring,
+    .gentle-blue-orb,
     .mascot-halo,
     .onboarding-hero,
     .onboarding-mascot-wrap,
@@ -2001,7 +2369,9 @@
     .onboarding-tagline,
     .onboarding-reveal,
     .onboarding-bottom-bar,
-    .step-enter,
+    .step-enter-slow,
+    .auth-step-enter,
+    .auth-field,
     .choice-sweep,
     .font-bottom-tip {
       animation: none !important;

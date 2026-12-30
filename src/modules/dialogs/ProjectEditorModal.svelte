@@ -100,11 +100,11 @@
     setMascotActivity('scanning', 'scan');
 
     try {
-      const { readPdf } = await import('../../models/pdf');
-      const pages = await readPdf(file);
+      const { readPdfDocument } = await import('../../models/pdf');
+      const { pages, title: pdfTitle } = await readPdfDocument(file);
       draftPages = pages;
       projectSource = file.name;
-      const detectedCity = detectCityName(pages, file.name);
+      const detectedCity = detectCityName(pages, file.name, pdfTitle);
       if (detectedCity) {
         cityName = detectedCity;
       }

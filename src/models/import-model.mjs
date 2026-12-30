@@ -83,6 +83,17 @@ export function parseDivergencePages(pages) {
 const BR_UFS='AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO';
 const LOWER_WORDS=new Set(['da','das','de','do','dos','e']);
 
+const GENERIC_NON_CITY_RE=/^(?:elementos?\b|criterios?\b|parametros?\b|divergencias?\b|manual\b|catalogo\b|guia\b|sumario\b|indice\b|pagina\b|atencao\b|observacao\b|observacoes\b|no vincular\b|area\b|lote\b|edificacao\b|construcao\b|base cartografica\b|cartografia\b|cadastral\b|cadastro\b|recadastramento\b|gi geotecnologia\b|geotecnologia\b|geourbano\b|documento\b|anexo\b|versao\b|revisao\b|introducao\b|objetivo\b)/;
+
+function normalizeText(raw) {
+  return String(raw||'')
+    .normalize('NFC')
+    .replace(/[\u00A0]/g,' ')
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g,'-')
+    .replace(/\s+/g,' ')
+    .trim();
+}
+
 function titleCaseCity(raw) {
   return raw
     .trim()
@@ -96,33 +107,152 @@ function titleCaseCity(raw) {
     .join(' ');
 }
 
-export function detectCityName(pages, filename='') {
-  const head=pages.slice(0,2).join('\n');
-  const cityUfRe=new RegExp(`(?:^|[\\s:–—-])([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´\`\\s]{2,55}?)\\s*[-–—/]\\s*(${BR_UFS})(?=$|[\\s.,;:)\\]])`,'gm');
-  const stripPrefix=s=>s
-    .replace(/^(?:prefeitura(?:\s+municipal)?|munic[ií]pio|cidade|projeto|contrato|manual|diverg[eê]ncias?|par[aâ]metros?|base|cadastro|recadastramento|ctm|bci)\s+(?:de|da|do|das|dos|em)?\s*/gi,'')
-    .replace(/^(?:de|da|do|das|dos)\s+/i,'')
+function cleanCityCandidate(raw) {
+  let s=normalizeText(raw)
+    .replace(/\(\s*\d+\s*\)$/,'')
+    .replace(/\b(?:20\d{2}|v\d+(?:\.\d+)?|rev\.?\s*\d+|final|atualizado|novo|oficial|copia|cópia)\b/gi,' ')
+    .replace(/\s+/g,' ')
     .trim();
 
-  for(const line of head.split('\n').slice(0,45)) {
-    const clean=line.trim().replace(/\s+/g,' ');
-    if(!clean || clean.length>120)continue;
-    let m;
-    cityUfRe.lastIndex=0;
-    while((m=cityUfRe.exec(clean))!==null) {
-      let candidate=stripPrefix(m[1]);
-      candidate=stripPrefix(candidate);
-      if(candidate.length>=3 && candidate.length<=50 && !/\d/.test(candidate)) {
-        return `${titleCaseCity(candidate)} - ${m[2].toUpperCase()}`;
+  const prefixRe=/^(?:gi\s+geotecnologia|geotecnologia|geourbano|prefeitura(?:\s+municipal)?|governo\s+municipal|secretaria(?:\s+municipal)?(?:\s+de\s+[a-zà-ÿ]+)?|munic[ií]pio|cidade|projeto|contrato|manual|cat[aá]logo|guia|lista|quadro|rela[cç][aã]o|diverg[eê]ncias?|par[aâ]metros?|crit[eé]rios?|orienta[cç][oõ]es|recadastramento(?:\s+imobili[aá]rio|\s+urbano)?|atualiza[cç][aã]o\s+cadastral|cadastro(?:\s+t[eé]cnico|\s+imobili[aá]rio|\s+multifinalit[aá]rio)?|vinculo|v[ií]nculo|as\s+diverg[eê]ncias|para\s+as\s+diverg[eê]ncias|para\s+o\s+v[ií]nculo|ctm|bci)\b[\s:./|,-]*/i;
+  const suffixRe=/[\s:./|,-]+\b(?:gi\s+geotecnologia|geotecnologia|diverg[eê]ncias?|par[aâ]metros?|manual|cat[aá]logo|guia|cadastro|recadastramento|ctm|bci)\b.*$/i;
+  const connectorRe=/^(?:de|da|do|das|dos|em|para|as|os|o|a)\s+/i;
+
+  for(let i=0;i<6;i++) {
+    const before=s;
+    s=s.replace(/^[\s:./|,•●▪()-]+|[\s:./|,•●▪()-]+$/g,'').trim();
+    s=s.replace(prefixRe,'').trim();
+    s=s.replace(connectorRe,'').trim();
+    s=s.replace(suffixRe,'').trim();
+    if(s===before)break;
+  }
+  s=s.replace(/^[\s:./|,•●▪()-]+|[\s:./|,•●▪()-]+$/g,'').replace(/\s+/g,' ').trim();
+  return s;
+}
+
+function isValidCityCandidate(candidate) {
+  if(!candidate || candidate.length<3 || candidate.length>52)return false;
+  if(/\d/.test(candidate))return false;
+  if(!/^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´`\s-]*[A-Za-zÀ-ÿ]$/.test(candidate))return false;
+  const norm=normalize(candidate);
+  if(norm.length<3 || GENERIC_NON_CITY_RE.test(norm))return false;
+  if(candidate.split(' ').length>7)return false;
+  return true;
+}
+
+function extractCityWithUf(text, allowTrailingSpaceUf=false) {
+  const clean=normalizeText(text);
+  if(!clean)return '';
+  const patterns=[
+    new RegExp(`([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´\`\\s]{1,65}?)\\s*(?:[-/,]|\\()\\s*(${BR_UFS})\\)?(?=$|[\\s.,;:)\\]|-])`,'g')
+  ];
+  if(allowTrailingSpaceUf) {
+    patterns.push(new RegExp(`([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´\`\\s]{1,65}?)\\s+(${BR_UFS})$`,'i'));
+  }
+
+  for(const re of patterns) {
+    const matches=re.global?[...clean.matchAll(re)]:[clean.match(re)].filter(Boolean);
+    for(const m of matches) {
+      // Take the last segment if there were earlier dashes like "DIVERGÊNCIAS - JUAZEIRO DO NORTE"
+      const segments=String(m[1]).split(/\s+[-:|/]\s+/);
+      for(let idx=segments.length-1;idx>=0;idx--) {
+        const candidate=cleanCityCandidate(segments[idx]);
+        if(isValidCityCandidate(candidate)) {
+          return `${titleCaseCity(candidate)} - ${String(m[2]).toUpperCase()}`;
+        }
+      }
+      const whole=cleanCityCandidate(m[1]);
+      if(isValidCityCandidate(whole)) {
+        return `${titleCaseCity(whole)} - ${String(m[2]).toUpperCase()}`;
+      }
+    }
+  }
+  return '';
+}
+
+export function detectCityName(pages, filename='', pdfTitle='') {
+  const safePages=Array.isArray(pages)?pages:[];
+  const allHeadLines=safePages
+    .slice(0,3)
+    .join('\n')
+    .split('\n')
+    .map(l=>normalizeText(l))
+    .filter(Boolean);
+
+  const fileBase=normalizeText(String(filename||'').replace(/\.pdf$/i,'').replace(/_/g,' '));
+  const titleBase=normalizeText(pdfTitle);
+  const fileWithUf=extractCityWithUf(fileBase,true) || extractCityWithUf(titleBase,false);
+
+  const maybeEnrichUf=(cityOnly)=>{
+    if(!cityOnly)return '';
+    if(fileWithUf && normalize(fileWithUf).startsWith(normalize(cityOnly)+' - ')) {
+      return fileWithUf;
+    }
+    return cityOnly;
+  };
+
+  // 1. Explicit "City - UF" / "City / UF" / "City (UF)" / "City, UF" anywhere in first 3 pages (including footers)
+  for(const line of allHeadLines) {
+    if(line.length>160)continue;
+    if(/^\d{1,2}\s*[.)-]/.test(line))continue;
+    const withUf=extractCityWithUf(line,false);
+    if(withUf)return withUf;
+  }
+
+  // 2. Explicit municipal or project headers/footers across first 2 pages even without UF
+  const page12Lines=safePages
+    .slice(0,2)
+    .join('\n')
+    .split('\n')
+    .map(l=>normalizeText(l))
+    .filter(Boolean);
+
+  const explicitHeaderPatterns=[
+    /(?:prefeitura\s+municipal\s+de|prefeitura\s+de|munic[ií]pio\s+de|cidade\s*[:=-]|projeto\s*[:=-]|munic[ií]pio\s*[:=-])\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´`\s-]{2,52})/i,
+    /^(?:par[aâ]metros(?:\s+para\s+(?:as\s+)?diverg[eê]ncias)?|manual(?:\s+de\s+diverg[eê]ncias)?|cat[aá]logo(?:\s+de\s+diverg[eê]ncias)?|diverg[eê]ncias)\s*[-:|/•]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´`\s-]{2,52})$/i,
+    /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´`\s-]{2,52})\s*[-:|/•]\s*(?:par[aâ]metros|manual|cat[aá]logo|diverg[eê]ncias)\b/i
+  ];
+
+  for(const line of page12Lines) {
+    if(line.length>160 || /^\d{1,2}\s*[.)-]/.test(line))continue;
+    for(const re of explicitHeaderPatterns) {
+      const m=line.match(re);
+      if(m && m[1]) {
+        const candidate=cleanCityCandidate(m[1]);
+        if(isValidCityCandidate(candidate))return maybeEnrichUf(titleCaseCity(candidate));
       }
     }
   }
 
-  const fileClean=String(filename||'').replace(/\.pdf$/i,'').replace(/[_]+/g,' ').trim();
-  const fileMatch=fileClean.match(new RegExp(`([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\\s]{2,50}?)\\s*[-–—/]\\s*(${BR_UFS})\\b`,'i'));
-  if(fileMatch) {
-    const candidate=stripPrefix(stripPrefix(fileMatch[1]));
-    if(candidate.length>=3)return `${titleCaseCity(candidate)} - ${fileMatch[2].toUpperCase()}`;
+  // 3. Standalone city cover/header line at the top of Page 1 before parameters/divergences start
+  const page1Lines=(safePages[0]||'')
+    .split('\n')
+    .map(l=>normalizeText(l))
+    .filter(Boolean);
+
+  for(const line of page1Lines.slice(0,14)) {
+    if(/^\d{1,2}\s*[.)-]/.test(line))break;
+    const norm=normalize(line);
+    if(/^elementos (?:a serem |a nao serem |nao )?considerados/.test(norm))break;
+    if(/^(?:parametros|criterios) (?:para o|de) vinculo$/.test(norm))break;
+    if(/[.!?;]/.test(line))continue;
+    const candidate=cleanCityCandidate(line);
+    if(isValidCityCandidate(candidate)) {
+      return maybeEnrichUf(titleCaseCity(candidate));
+    }
   }
+
+  // 4. PDF metadata title or filename detection (with UF or clean city/project title fallback)
+  if(fileWithUf)return fileWithUf;
+
+  for(const rawSource of [titleBase, fileBase]) {
+    if(!rawSource)continue;
+    const candidate=cleanCityCandidate(rawSource);
+    if(isValidCityCandidate(candidate)) {
+      return titleCaseCity(candidate);
+    }
+  }
+
   return '';
 }
+

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {greeting,defaultShortcut,shortcutFromEvent,parseDivergencePages} from '../src/models/import-model.mjs';
+import {greeting,defaultShortcut,shortcutFromEvent,parseDivergencePages,detectCityName} from '../src/models/import-model.mjs';
 test('Windows display name uses two names and hourly messages',()=>{
  assert.equal(greeting('  Ana   Maria Silva ',7).title,'Bom dia, Ana Maria!');
  assert.match(greeting('',7).message,/cedo/);
@@ -24,4 +24,11 @@ test('PDF descriptions survive warnings, wrap lines, and exclude operation instr
  assert.match(items[1].text,/Possível exemplo fictício/);
  assert.match(items[2].text,/seguinte, sem definir/);
  assert.ok(items.every(i=>!i.text.includes('instrução')));
+});
+test('detectCityName extracts project title from headers, NFD accents, footers, and filenames',()=>{
+ assert.equal(detectCityName(['PARÂMETROS PARA AS DIVERGÊNCIAS - JUAZEIRO DO NORTE - CE\n1. ÁREA DO LOTE']),'Juazeiro do Norte - CE');
+ assert.equal(detectCityName(['SA\u0303O PAULO / SP\n1. ÁREA DO LOTE']),'São Paulo - SP');
+ assert.equal(detectCityName(['PARÂMETROS PARA AS DIVERGÊNCIAS\nJUAZEIRO DO NORTE\nELEMENTOS A SEREM CONSIDERADOS COMO ÁREA CONSTRUÍDA'],'Divergencias_Juazeiro_do_Norte_CE.pdf'),'Juazeiro do Norte - CE');
+ assert.equal(detectCityName(['PARÂMETROS PARA AS DIVERGÊNCIAS\nPREFEITURA MUNICIPAL DE SOBRAL\n1. ÁREA DO LOTE']),'Sobral');
+ assert.equal(detectCityName(['ELEMENTOS A SEREM CONSIDERADOS COMO ÁREA CONSTRUÍDA\n1. ÁREA DO LOTE'],'Manual_Divergencias_Maracanau_2026.pdf'),'Maracanau');
 });

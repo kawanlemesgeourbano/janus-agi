@@ -7,7 +7,7 @@ export const STORAGE_PREFS_KEY = 'janus.preferences';
 
 export type CornerMode = 'rounded' | 'square';
 export type ThemeMode = 'light' | 'dark';
-export type FontPreset = 'jetbrains' | 'classic';
+export type FontPreset = 'jetbrains' | 'classic' | 'inter' | 'jakarta' | 'space' | 'oxanium';
 export type CopyMode = 'copy' | 'paste';
 export type AuthMode = '' | 'local' | 'supabase';
 export type SectorId = '' | 'producao' | 'controle-qualidade' | 'atendimento-externo' | 'gerencia';
@@ -24,8 +24,33 @@ export const FONT_PRESETS: { id: FontPreset; label: string; detail: string; fami
     label: 'Clássica (Segoe UI)',
     detail: 'Fonte elegante e tradicional',
     family: "'Segoe UI', system-ui, sans-serif"
+  },
+  {
+    id: 'inter',
+    label: 'Inter',
+    detail: 'Moderna, limpa e versátil',
+    family: "'Inter', 'Segoe UI', system-ui, sans-serif"
+  },
+  {
+    id: 'jakarta',
+    label: 'Plus Jakarta Sans',
+    detail: 'Geométrica e contemporânea',
+    family: "'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif"
+  },
+  {
+    id: 'space',
+    label: 'Space Grotesk',
+    detail: 'Tecnológica com personalidade',
+    family: "'Space Grotesk', 'Segoe UI', system-ui, sans-serif"
+  },
+  {
+    id: 'oxanium',
+    label: 'Oxanium',
+    detail: 'Futurista e compacta',
+    family: "'Oxanium', 'Segoe UI', system-ui, sans-serif"
   }
 ];
+const VALID_FONT_PRESETS = new Set<string>(FONT_PRESETS.map((f) => f.id));
 
 export const SELF_SELECTABLE_SECTORS: { id: Exclude<SectorId, '' | 'gerencia'>; label: string }[] = [
   { id: 'controle-qualidade', label: 'Controle de Qualidade' },
@@ -187,8 +212,8 @@ export function sanitizePrefs(saved: unknown, baseCatalog: City[]): { prefs: Pre
   if (s.theme === 'light' || s.theme === 'dark') {
     next.theme = s.theme;
   }
-  if (s.fontPreset === 'jetbrains' || s.fontPreset === 'classic') {
-    next.fontPreset = s.fontPreset;
+  if (typeof s.fontPreset === 'string' && VALID_FONT_PRESETS.has(s.fontPreset)) {
+    next.fontPreset = s.fontPreset as FontPreset;
   }
   if (typeof s.anchor === 'string' && VALID_ANCHORS.has(s.anchor)) {
     next.anchor = s.anchor;
@@ -244,11 +269,11 @@ export function sanitizePrefs(saved: unknown, baseCatalog: City[]): { prefs: Pre
     'showParameters',
     'showOficina',
     'showVision',
-    'autoGreeting',
     'showHelp'
   ] as const) {
     if (typeof s[k] === 'boolean') next[k] = s[k];
   }
+  next.autoGreeting = true;
 
   if (!s.settingsVersion) next.sound = true;
   if (!s.settingsVersion || s.settingsVersion < 11) next.hover = true;

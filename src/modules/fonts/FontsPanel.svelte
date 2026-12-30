@@ -1,6 +1,5 @@
 <script lang="ts">
   import Button from '../../components/common/Button.svelte';
-  import { FONT_ROLES } from '../../models/font-model.mjs';
   import type { FontRole } from './fonts';
   import { fontStatus, reactMascot } from '../../app/state';
 
@@ -11,8 +10,6 @@
     onSelectFont: (role: FontRole, file: File) => void;
     onRestoreFont: (role: FontRole) => void;
   } = $props();
-
-  const roles = FONT_ROLES as FontRole[];
 
   let activeFontName = $derived(
     $fontStatus.selectedNames.body ||
@@ -26,19 +23,13 @@
     const file = input.files?.[0];
     if (file) {
       reactMascot('proud', 'toggle');
-      for (const role of roles) {
-        onSelectFont(role, file);
-      }
+      onSelectFont('body', file);
       input.value = '';
     }
   }
 
   function handleRestoreAll() {
-    for (const role of roles) {
-      if ($fontStatus.selectedNames[role]) {
-        onRestoreFont(role);
-      }
-    }
+    onRestoreFont('body');
   }
 </script>
 
@@ -61,9 +52,9 @@
     {/if}
   </div>
 
-  {#if activeFontName}
+  {#if activeFontName || $fontStatus.busy}
     <p class="small" role="status" style="margin:6px 0 0;">
-      {$fontStatus.busy ? 'Aplicando fonte…' : activeFontName}
+      {$fontStatus.busy ? 'Aplicando fonte em todo o sistema…' : `Ativa: ${activeFontName}`}
     </p>
   {/if}
 </div>

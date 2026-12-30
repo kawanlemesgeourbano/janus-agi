@@ -1,5 +1,4 @@
-import {getSetup,visionRequest} from '../modules/vision/screen'
-import {slot} from '../modules/vision/logic.mjs'
+import { deactivateVision, resolveVisionDivergenceForCopy } from '../modules/vision/monitor';
 // Layer 1: Centralized reactive Svelte stores, persistence, mascot coordination, and domain selectors.
 import { writable, derived, get } from 'svelte/store';
 import baseCatalog from '../models/catalog.json';
@@ -384,6 +383,7 @@ export async function signOutAccount() {
 }
 
 export async function resetAllPreferences() {
+  deactivateVision();
   await supabaseService.signOut().catch(() => {});
   authUser.set(null);
   const fresh = structuredClone(DEFAULT_PREFS);
@@ -424,7 +424,7 @@ export function setAllGroupsCollapsed(collapseAll: boolean) {
 
 // Clipboard copy/paste with lively mascot & sound feedback
 let copyBusy = false;
-export async function copyOrPasteText(text: string) {
+export async function copyOrPasteText(text: string, customToast?: string) {
   if (copyBusy) return;
   copyBusy = true;
   const mode = get(prefs).copyMode;
@@ -432,14 +432,14 @@ export async function copyOrPasteText(text: string) {
     if (tauriService.isNative) {
       if (mode === 'copy') {
         await tauriService.copyText(text);
-        notify('Texto copiado para a área de transferência.');
+        notify(customToast || 'Texto copiado para a área de transferência.');
       } else {
         const pasted = await tauriService.pasteText(text);
-        notify(pasted ? 'Texto colado.' : 'Texto copiado. Use Ctrl + V no campo desejado.');
+        notify(customToast || (pasted ? 'Texto colado.' : 'Texto copiado. Use Ctrl + V no campo desejado.'));
       }
     } else {
       await navigator.clipboard.writeText(text);
-      notify('Texto copiado. Cole no campo desejado.');
+      notify(customToast || 'Texto copiado. Cole no campo desejado.');
     }
     reactMascot(Math.random() > 0.45 ? 'proud' : 'celebrate', 'finish');
   } catch {
@@ -451,13 +451,18 @@ export async function copyOrPasteText(text: string) {
 }
 
 export async function chooseDivergenceItem(item: Item) {
-  if (slot(item)>=0 && getSetup(get(activeCity).id)?.auto) {
-    const {leaveRadial,setCompact,showPage}=await import('./navigation')
-    await leaveRadial()
-    await setCompact(false)
-    visionRequest.set(item.text)
-    showPage('vision')
-    return
+  const resolution = resolveVisionDivergenceForCopy(item, get(activeCity));
+  if (resolution.handled) {
+    if ('blockedReason' in resolution) {
+      notify(resolution.blockedReason, true);
+      reactMascot('curious', 'toggle');
+      return;
+    }
+    await copyOrPasteText(
+      resolution.text,
+      `Vision · ${resolution.label} (${resolution.valueFormatted}) aplicado.`
+    );
+    return;
   }
   await copyOrPasteText(directText(item.text));
 }

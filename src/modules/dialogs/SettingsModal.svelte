@@ -5,7 +5,6 @@
   import FontsPanel from '../fonts/FontsPanel.svelte';
   import type { FontRole } from '../fonts/fonts';
   import { connectAiAgent, disconnectAiAgent, PROVIDER_DEFAULTS, providerFormatHelp, testAiConnection } from '../ai/ai';
-  import { agentLabel } from '../../models/interaction-model.mjs';
   import { tauriService } from '../../services/tauri';
   import {
     FONT_PRESETS,
@@ -77,9 +76,12 @@
   } = $props();
 
   let agentProvider = $state('gemini');
-  const presets: Record<string,string> = {groq:'https://api.groq.com/openai/v1', ollama:'http://127.0.0.1:11434/v1'};
+  const presets: Record<string, string> = {
+    groq: 'https://api.groq.com/openai/v1',
+    ollama: 'http://127.0.0.1:11434/v1'
+  };
   let models = $state<string[]>([]);
-  function changeProvider(next:string) {
+  function changeProvider(next: string) {
     agentProvider = next;
     agentUrl = presets[next] ?? PROVIDER_DEFAULTS[next] ?? '';
     agentModel = next === 'gemini' ? $prefs.geminiModel : next === 'groq' ? 'openai/gpt-oss-20b' : '';
@@ -93,19 +95,22 @@
     aiStatusMessage.set('Consultando o catálogo do provedor…');
     models = [];
     try {
-      const result = await tauriService.aiListModels(buildAgentDraft(),agentKey.trim() || null,$prefs.geminiModel);
+      const result = await tauriService.aiListModels(buildAgentDraft(), agentKey.trim() || null, $prefs.geminiModel);
       models = result;
       if (!agentModel && result.length === 1) agentModel = result[0];
       aiStatusMessage.set(`${result.length} modelo(s) listado(s). Escolha um modelo de conversa e clique em Testar.`);
-    } catch (e) { aiStatusMessage.set(String(e)); }
-    finally { aiBusy.set(false); }
+    } catch (e) {
+      aiStatusMessage.set(String(e));
+    } finally {
+      aiBusy.set(false);
+    }
   }
   let agentUrl = $state(PROVIDER_DEFAULTS.gemini);
   let agentKey = $state('');
   let agentModel = $state('gemini-flash-latest');
   let agentTemperature = $state('0.2');
   let agentMaxTokens = $state('2048');
-  let confirmReset = $state(false);
+  let confirmResetModalOpen = $state(false);
   let showSavedSlots = $state(false);
   let nameDraft = $state('');
 
@@ -117,10 +122,11 @@
   let accountDisplayName = $derived(
     ($prefs.name || $authUser?.displayName || $systemName || 'Usuário local').trim()
   );
+  let accountInitial = $derived((accountDisplayName[0] || 'J').toUpperCase());
 
   $effect(() => {
     if (open) {
-      confirmReset = false;
+      confirmResetModalOpen = false;
       showSavedSlots = $prefs.anchor.startsWith('slot-');
       nameDraft = $prefs.name;
       const cfg = $connectedAgent ?? {
@@ -128,7 +134,7 @@
         baseUrl: PROVIDER_DEFAULTS.gemini,
         model: $prefs.geminiModel
       };
-      agentProvider = Object.keys(presets).find(k => presets[k] === cfg.baseUrl) ?? cfg.provider;
+      agentProvider = Object.keys(presets).find((k) => presets[k] === cfg.baseUrl) ?? cfg.provider;
       models = [];
       agentUrl = cfg.baseUrl;
       agentModel = cfg.model;
@@ -151,7 +157,7 @@
   }
 
   function closeModal() {
-    confirmReset = false;
+    confirmResetModalOpen = false;
     activeModal.set(null);
     if ($radialShown) void showRadial(false);
   }
@@ -191,6 +197,13 @@
     });
     await rebuildRadialSide();
     await dockWindow(true);
+  }
+
+  async function activateSavedPositionsMode() {
+    showSavedSlots = true;
+    if (!isSavedSlotAnchor) {
+      await savePositionSlot(0);
+    }
   }
 
   async function handleConnectAi() {
@@ -253,6 +266,11 @@
       aiStatusMessage.set('Não foi possível remover a chave. Tente novamente.');
     }
   }
+
+  function handleConfirmResetPreferences() {
+    confirmResetModalOpen = false;
+    void resetAllPreferences();
+  }
 </script>
 
 <Modal
@@ -260,690 +278,805 @@
   id="preferences"
   title="Configurações"
   closeLabel="Fechar configurações"
-  maxWidth="480px"
+  maxWidth="484px"
   onclose={closeModal}
 >
   {#snippet headerExtra()}
     <div class="settings-nav" role="tablist" aria-label="Grupos de configurações" style="padding:10px 0 0;border:0;">
       {#each [
-        ['general', 'Geral'],
-        ['appearance', 'Aparência'],
-        ['shortcuts', 'Atalhos'],
-        ['agent', 'Agente']
-      ] as [id, label] (id)}
+        ['general', 'Geral', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1l-.4-2.6h-4l-.4 2.6a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1Z'],
+        ['appearance', 'Aparência', 'M12 3a9 9 0 1 0 9 9c0-.5-.4-1-1-1h-2.5a2 2 0 0 1-2-2V6.5c0-.6-.5-1-1-1A9 9 0 0 0 12 3Z'],
+        ['shortcuts', 'Atalhos', 'M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm3 4h2m3 0h2m3 0h1M7 14h10'],
+        ['agent', 'Agente', 'M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4L12 3Z']
+      ] as [id, label, iconPath] (id)}
         <button
           id={`settings-${id}-tab`}
           type="button"
           role="tab"
+          class="settings-tab-btn"
           aria-selected={$settingsSection === id}
           tabindex={$settingsSection === id ? 0 : -1}
           onclick={() => settingsSection.set(id as SettingsSection)}
           onkeydown={(e) => handleSectionKeydown(e, id as SettingsSection)}
         >
-          {label}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d={iconPath} />
+          </svg>
+          <span>{label}</span>
         </button>
       {/each}
     </div>
   {/snippet}
 
-  <div style="display:flex;flex-direction:column;gap:10px;">
-    {#if $settingsSection === 'general'}
-      <Card title="Conta">
-        <div class="account-summary">
-          <div class="account-identity">
-            <strong>{accountDisplayName}</strong>
-            {#if $authUser}
-              <span>{$authUser.email}</span>
-            {:else}
-              <span>Conta local</span>
-            {/if}
-          </div>
-          {#if $authUser}
-            <span class={['prefs-status-pill', $prefsSaved ? 'saved' : 'saving']} role="status">
-              {$prefsSaved ? 'Preferências salvas' : 'Salvando…'}
-            </span>
-          {/if}
-        </div>
-
-        <div class="position-buttons">
-          {#if $authUser}
-            <Button variant="secondary" onclick={() => void signOutAccount()}>Sair da conta</Button>
-          {:else}
-            <Button variant="secondary" onclick={openLoginScreen}>Fazer login</Button>
-          {/if}
-          {#if confirmReset}
-            <Button
-              variant="primary"
-              onclick={() => {
-                confirmReset = false;
-                void resetAllPreferences();
-              }}
-            >
-              Confirmar reset
-            </Button>
-            <Button variant="ghost" onclick={() => (confirmReset = false)}>Cancelar</Button>
-          {:else}
-            <Button variant="ghost" onclick={() => (confirmReset = true)}>Apagar preferências</Button>
-          {/if}
-        </div>
-      </Card>
-
-      <Card title="Perfil e setor">
-        <label class="field-label" style="margin-top:2px;" for="user-name">NOME DE EXIBIÇÃO</label>
-        <input
-          id="user-name"
-          maxlength="100"
-          placeholder={$systemName || 'Seu nome'}
-          bind:value={nameDraft}
-          oninput={() =>
-            updatePrefs((p) => {
-              p.name = nameDraft;
-            })}
-        />
-
-        <div class="sector-readonly-row" role="status">
-          <span class="field-label" style="margin:0;">SETOR</span>
-          <strong class="sector-readonly-value">{currentSectorLabel}</strong>
-        </div>
-      </Card>
-
-      <Card
-        title="Janela"
-        description={$prefs.showHelp ? 'Defina a posição do Janus e o comportamento ao interagir.' : ''}
-      >
-        <div class="anchor-mode-grid anchor-mode-grid-3">
-          <button
-            type="button"
-            class={['anchor-mode-btn', $prefs.anchor === 'custom' && !showSavedSlots && 'active']}
-            onclick={() => {
-              showSavedSlots = false;
-              void handleAnchorChange('custom');
-            }}
-          >
-            <strong>Onde eu deixar</strong>
-          </button>
-          <button
-            type="button"
-            class={['anchor-mode-btn', $prefs.anchor === 'top-center' && !showSavedSlots && 'active']}
-            onclick={() => {
-              showSavedSlots = false;
-              void handleAnchorChange('top-center');
-            }}
-          >
-            <strong>Topo central</strong>
-          </button>
-          <button
-            type="button"
-            class={['anchor-mode-btn', (showSavedSlots || isSavedSlotAnchor) && 'active']}
-            onclick={() => {
-              showSavedSlots = true;
-            }}
-          >
-            <strong>Posição salva</strong>
-          </button>
-        </div>
-
-        {#if showSavedSlots || isSavedSlotAnchor}
-          <div class="slots-list" style="margin-top:8px;">
-            {#each [0, 1, 2] as idx (idx)}
-              <div class={['slot-row', $prefs.anchor === `slot-${idx + 1}` && 'active']}>
-                <div class="slot-info">
-                  <strong>Slot {idx + 1}</strong>
-                  <span>{$prefs.positionSlots[idx] ? 'Salvo' : 'Vazio'}</span>
-                </div>
-                <div class="slot-actions">
-                  <Button
-                    variant="secondary"
-                    style="width:auto;padding:5px 9px;font-size:11px;"
-                    onclick={() => void savePositionSlot(idx as 0 | 1 | 2)}
-                  >
-                    Salvar
-                  </Button>
-                  {#if $prefs.positionSlots[idx]}
-                    <Button
-                      variant={$prefs.anchor === `slot-${idx + 1}` ? 'primary' : 'secondary'}
-                      style="width:auto;padding:5px 9px;font-size:11px;"
-                      onclick={() => void usePositionSlot(idx as 0 | 1 | 2)}
-                    >
-                      {$prefs.anchor === `slot-${idx + 1}` ? 'Ativo' : 'Usar'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      style="width:auto;padding:5px 7px;font-size:11px;"
-                      aria-label={`Limpar Slot ${idx + 1}`}
-                      onclick={() => clearPositionSlot(idx as 0 | 1 | 2)}
-                    >
-                      ×
-                    </Button>
-                  {/if}
-                </div>
+  {#key $settingsSection}
+    <div class="settings-section-pane">
+      {#if $settingsSection === 'general'}
+        <Card title="Conta" badge={$authUser ? 'Conectada' : 'Local'}>
+          <div class="account-summary">
+            <div class="account-badge-wrap">
+              <span class="account-avatar" aria-hidden="true">{accountInitial}</span>
+              <div class="account-identity">
+                <strong>{accountDisplayName}</strong>
+                {#if $authUser}
+                  <span>{$authUser.email}</span>
+                {:else}
+                  <span>Conta local</span>
+                {/if}
               </div>
-            {/each}
+            </div>
+            {#if $authUser}
+              <span class={['prefs-status-pill', $prefsSaved ? 'saved' : 'saving']} role="status">
+                {$prefsSaved ? 'Preferências salvas' : 'Salvando…'}
+              </span>
+            {/if}
           </div>
-        {/if}
 
-        <div style="margin-top:8px;">
-          <label class="toggle">
-            <span>
-              <strong>Fixar painel</strong>
-              {#if $prefs.showHelp}
-                <small>Mantém o Janus visível sobre outras janelas.</small>
-              {/if}
-            </span>
-            <input
-              type="checkbox"
-              checked={$prefs.pinned}
-              onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
-            />
-          </label>
-          <label class="toggle">
-            <span>
-              <strong>Recolher automaticamente</strong>
-              {#if $prefs.showHelp}
-                <small>Volta à barra compacta ao tirar o mouse. Desative para manter aberto.</small>
-              {/if}
-            </span>
-            <input
-              type="checkbox"
-              checked={$prefs.hover}
-              onchange={(e) => {
-                const checked = (e.currentTarget as HTMLInputElement).checked;
-                updatePrefs((p) => {
-                  p.hover = checked;
-                });
-                if (!checked && !$radialShown) void setCompact(false);
-              }}
-            />
-          </label>
-        </div>
-      </Card>
-
-      <Card
-        title="Menus do painel"
-        description={$prefs.showHelp ? 'Escolha quais abas e plugins ficam visíveis no painel.' : ''}
-      >
-        <label class="toggle">
-          <span>
-            <strong>Divergências</strong>
-            {#if $prefs.showHelp}
-              <small>Lista e filtro das divergências do projeto.</small>
-            {/if}
-          </span>
+          <label class="field-label" style="margin-top:4px;" for="user-name">NOME DE EXIBIÇÃO</label>
           <input
-            type="checkbox"
-            checked={$prefs.showDivergences}
-            onchange={(e) => {
+            id="user-name"
+            maxlength="100"
+            placeholder={$systemName || 'Seu nome'}
+            bind:value={nameDraft}
+            oninput={() =>
               updatePrefs((p) => {
-                p.showDivergences = (e.currentTarget as HTMLInputElement).checked;
-              });
-              showPage($activePage);
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Parâmetros</strong>
-            {#if $prefs.showHelp}
-              <small>Critérios e orientações do projeto.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showParameters}
-            onchange={(e) => {
-              updatePrefs((p) => {
-                p.showParameters = (e.currentTarget as HTMLInputElement).checked;
-              });
-              showPage($activePage);
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Check e Guias</strong>
-            {#if $prefs.showHelp}
-              <small>Auditoria de CSV e consulta offline de manuais.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showOficina}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.showOficina = checked;
-              });
-              if (!checked && $activePage === 'oficina') showPage('divergences');
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Vision</strong>
-            {#if $prefs.showHelp}
-              <small>Leitura local de áreas por captura de tela.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showVision}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.showVision = checked;
-              });
-              if (!checked && $activePage === 'vision') showPage('divergences');
-            }}
-          />
-        </label>
-        {#if $pluginStatus.installed}
-          <label class="toggle">
-            <span>
-              <strong>{$pluginStatus.layout?.name || 'Menu circular'}</strong>
-              {#if $prefs.showHelp}
-                <small>Plugin de navegação em menu circular.</small>
-              {/if}
-            </span>
-            <input
-              type="checkbox"
-              checked={$pluginStatus.enabled}
-              disabled={$pluginStatus.busy}
-              onchange={(e) => onPluginOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
-            />
-          </label>
-        {/if}
-        {#if $janusAiStatus.installed}
-          <label class="toggle">
-            <span>
-              <strong>JanusAI</strong>
-              {#if $prefs.showHelp}
-                <small>Central de agentes geoespaciais e ponte QGIS.</small>
-              {/if}
-            </span>
-            <input
-              type="checkbox"
-              checked={$janusAiStatus.enabled}
-              disabled={$janusAiStatus.busy}
-              onchange={(e) => onJanusAiOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
-            />
-          </label>
-        {/if}
-        {#each $installedModules as mod (mod.id)}
-          <label class="toggle">
-            <span>
-              <strong>{mod.manifest.name}</strong>
-              {#if $prefs.showHelp && mod.manifest.description}
-                <small>{mod.manifest.description}</small>
-              {/if}
-            </span>
-            <input
-              type="checkbox"
-              checked={mod.enabled}
-              onchange={(e) => onModuleToggle(mod.id, (e.currentTarget as HTMLInputElement).checked)}
-            />
-          </label>
-        {/each}
-      </Card>
-
-      <Card title="Atualizações">
-        <label class="toggle">
-          <span><strong>Verificar e baixar ao abrir</strong></span>
-          <input
-            type="checkbox"
-            checked={$updaterStatus.automatic}
-            disabled={!$updaterStatus.supported || $updaterStatus.busy}
-            onchange={(e) => onToggleAutoUpdate((e.currentTarget as HTMLInputElement).checked)}
-          />
-        </label>
-        <p class="small" role="status">{$updaterStatus.message}</p>
-        <div class="position-buttons">
-          <Button
-            variant="secondary"
-            disabled={!$updaterStatus.supported || $updaterStatus.busy}
-            onclick={onCheckUpdate}
-          >
-            Verificar agora
-          </Button>
-          {#if $updaterStatus.ready}
-            <Button variant="primary" style="width:auto;" disabled={$updaterStatus.busy} onclick={onApplyUpdate}>
-              Atualizar e reabrir
-            </Button>
-          {/if}
-        </div>
-      </Card>
-    {:else if $settingsSection === 'appearance'}
-      <Card title="Visual">
-        <label class="toggle">
-          <span>
-            <strong>Tema escuro</strong>
-            {#if $prefs.showHelp}
-              <small>Alterna entre o tema claro suave e o tema escuro.</small>
-            {/if}
-          </span>
-          <input
-            id="settings-dark-toggle"
-            type="checkbox"
-            checked={$prefs.theme === 'dark'}
-            onchange={(e) => setTheme((e.currentTarget as HTMLInputElement).checked ? 'dark' : 'light')}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Cantos arredondados</strong>
-            {#if $prefs.showHelp}
-              <small>Desative para usar cantos quadrados retos.</small>
-            {/if}
-          </span>
-          <input
-            id="rounded-corners-toggle"
-            type="checkbox"
-            checked={$prefs.corners === 'rounded'}
-            onchange={(e) => setCornerMode((e.currentTarget as HTMLInputElement).checked ? 'rounded' : 'square')}
-          />
-        </label>
-
-        <label class="range-label" for="opacity" style="display:flex;justify-content:space-between;font-size:11px;margin-top:10px;">
-          <span>Opacidade</span>
-          <output>{$prefs.opacity}%</output>
-        </label>
-        <input
-          id="opacity"
-          type="range"
-          min="25"
-          max="100"
-          value={$prefs.opacity}
-          oninput={(e) =>
-            updatePrefs(
-              (p) => {
-                p.opacity = Number((e.currentTarget as HTMLInputElement).value);
-              },
-              false
-            )}
-          onchange={() => void savePrefs()}
-        />
-      </Card>
-
-      <Card title="Fontes">
-        <select
-          id="settings-font-preset"
-          aria-label="Fonte da interface"
-          value={$prefs.fontPreset}
-          onchange={(e) => setFontPreset((e.currentTarget as HTMLSelectElement).value as FontPreset)}
-        >
-          {#each FONT_PRESETS as preset (preset.id)}
-            <option value={preset.id}>{preset.label}</option>
-          {/each}
-        </select>
-
-        <div style="margin-top:10px;">
-          <FontsPanel {onSelectFont} {onRestoreFont} />
-        </div>
-      </Card>
-
-      <Card title="Personalização">
-        <label class="toggle">
-          <span>
-            <strong>Personagem animado</strong>
-            {#if $prefs.showHelp}
-              <small>Desligue para ocultar o Janus e centralizar o nome no cabeçalho.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.assistant}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.assistant = checked;
-              });
-              void tauriService.setTracking(checked);
-              if (checked) reactMascot('wave', 'wave');
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Sons</strong>
-            {#if $prefs.showHelp}
-              <small>Reações sonoras sintetizadas ao abrir, copiar, buscar e interagir.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.sound}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.sound = checked;
-              });
-              if (checked) reactMascot('happy', 'connected');
-            }}
-          />
-        </label>
-        <label class="toggle settings-hover-help">
-          <span>
-            <strong>Mostrar ajudas</strong>
-            <small class={['settings-hover-hint', $prefs.showHelp && 'always-shown']}>
-              Exibe dicas de atalhos e descrições em todo o aplicativo.
-            </small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showHelp}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.showHelp = (e.currentTarget as HTMLInputElement).checked;
+                p.name = nameDraft;
               })}
           />
-        </label>
-      </Card>
-    {:else if $settingsSection === 'shortcuts'}
-      <Card title="Teclado">
-        <label class="toggle">
-          <span>
-            <strong>Atalhos globais</strong>
-            {#if $prefs.showHelp}
-              <small>{tauriService.isNative ? 'Usar mesmo em outro programa.' : 'Disponíveis no aplicativo Windows.'}</small>
+
+          <div class="account-actions-row">
+            {#if $authUser}
+              <Button variant="secondary" onclick={() => void signOutAccount()}>Sair da conta</Button>
+            {:else}
+              <Button variant="secondary" onclick={openLoginScreen}>Fazer login</Button>
             {/if}
-          </span>
+            <button
+              type="button"
+              class="danger-reset-btn"
+              onclick={() => {
+                confirmResetModalOpen = true;
+              }}
+            >
+              Apagar preferências
+            </button>
+          </div>
+
+          <div class="sector-readonly-row" role="status">
+            <span class="field-label" style="margin:0;">SETOR</span>
+            <strong class="sector-readonly-value">{currentSectorLabel}</strong>
+          </div>
+        </Card>
+
+        <Card
+          title="Janela"
+          badge={isSavedSlotAnchor ? `Slot ${$prefs.anchor.slice(5)}` : $prefs.anchor === 'top-center' ? 'Topo' : 'Livre'}
+          description={$prefs.showHelp ? 'Defina a posição do Janus e o comportamento ao interagir.' : ''}
+        >
+          <div class="anchor-mode-grid anchor-mode-grid-3">
+            <button
+              type="button"
+              class={['anchor-mode-btn', $prefs.anchor === 'custom' && !showSavedSlots && 'active']}
+              onclick={() => {
+                showSavedSlots = false;
+                void handleAnchorChange('custom');
+              }}
+            >
+              <strong>Onde eu deixar</strong>
+            </button>
+            <button
+              type="button"
+              class={['anchor-mode-btn', $prefs.anchor === 'top-center' && !showSavedSlots && 'active']}
+              onclick={() => {
+                showSavedSlots = false;
+                void handleAnchorChange('top-center');
+              }}
+            >
+              <strong>Topo central</strong>
+            </button>
+            <button
+              type="button"
+              class={['anchor-mode-btn', (showSavedSlots || isSavedSlotAnchor) && 'active']}
+              onclick={() => void activateSavedPositionsMode()}
+            >
+              <strong>Posição salva</strong>
+            </button>
+          </div>
+
+          {#if showSavedSlots || isSavedSlotAnchor}
+            <div class="slots-list" style="margin-top:8px;">
+              {#each [0, 1, 2] as idx (idx)}
+                <div class={['slot-row', $prefs.anchor === `slot-${idx + 1}` && 'active']}>
+                  <div class="slot-info">
+                    <strong>Slot {idx + 1}</strong>
+                    <span>
+                      {#if $prefs.positionSlots[idx]}
+                        Salvo ({$prefs.positionSlots[idx]?.x}, {$prefs.positionSlots[idx]?.y})
+                      {:else}
+                        Vazio
+                      {/if}
+                    </span>
+                  </div>
+                  <div class="slot-actions">
+                    <Button
+                      variant="secondary"
+                      style="width:auto;padding:5px 9px;font-size:11px;"
+                      onclick={() => void savePositionSlot(idx as 0 | 1 | 2)}
+                    >
+                      Salvar
+                    </Button>
+                    {#if $prefs.positionSlots[idx]}
+                      <Button
+                        variant={$prefs.anchor === `slot-${idx + 1}` ? 'primary' : 'secondary'}
+                        style="width:auto;padding:5px 9px;font-size:11px;"
+                        onclick={() => void usePositionSlot(idx as 0 | 1 | 2)}
+                      >
+                        {$prefs.anchor === `slot-${idx + 1}` ? 'Ativo' : 'Usar'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        style="width:auto;padding:5px 7px;font-size:11px;"
+                        aria-label={`Limpar Slot ${idx + 1}`}
+                        onclick={() => clearPositionSlot(idx as 0 | 1 | 2)}
+                      >
+                        ×
+                      </Button>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          <div class="clean-toggles-group" style="margin-top:8px;">
+            <label class="toggle">
+              <span>
+                <strong>Fixar painel</strong>
+                {#if $prefs.showHelp}
+                  <small>Mantém o Janus visível sobre outras janelas.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.pinned}
+                onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Modo compacto</strong>
+                {#if $prefs.showHelp}
+                  <small>Recolhe para a barra compacta ao tirar o mouse. Desative para manter aberto.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.hover}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.hover = checked;
+                  });
+                  if (!checked && !$radialShown) void setCompact(false);
+                }}
+              />
+            </label>
+          </div>
+        </Card>
+
+        <Card
+          title="Menus do painel"
+          description={$prefs.showHelp ? 'Escolha quais abas e plugins ficam visíveis no painel.' : ''}
+        >
+          <div class="clean-toggles-group">
+            <label class="toggle">
+              <span>
+                <strong>Divergências</strong>
+                {#if $prefs.showHelp}
+                  <small>Lista e filtro das divergências do projeto.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showDivergences}
+                onchange={(e) => {
+                  updatePrefs((p) => {
+                    p.showDivergences = (e.currentTarget as HTMLInputElement).checked;
+                  });
+                  showPage($activePage);
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Parâmetros</strong>
+                {#if $prefs.showHelp}
+                  <small>Critérios e orientações do projeto.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showParameters}
+                onchange={(e) => {
+                  updatePrefs((p) => {
+                    p.showParameters = (e.currentTarget as HTMLInputElement).checked;
+                  });
+                  showPage($activePage);
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Check</strong>
+                {#if $prefs.showHelp}
+                  <small>Auditoria de CSV e consulta de manuais.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showOficina}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.showOficina = checked;
+                  });
+                  if (!checked && $activePage === 'oficina') showPage('divergences');
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Vision</strong>
+                {#if $prefs.showHelp}
+                  <small>Leitura em tempo real de lote e construção na tela.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showVision}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.showVision = checked;
+                  });
+                  if (!checked && $activePage === 'vision') showPage('divergences');
+                }}
+              />
+            </label>
+            {#if $pluginStatus.installed}
+              <label class="toggle">
+                <span>
+                  <strong>{$pluginStatus.layout?.name || 'Menu circular'}</strong>
+                  {#if $prefs.showHelp}
+                    <small>Navegação em menu circular.</small>
+                  {/if}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={$pluginStatus.enabled}
+                  disabled={$pluginStatus.busy}
+                  onchange={(e) => onPluginOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
+                />
+              </label>
+            {/if}
+            {#if $janusAiStatus.installed}
+              <label class="toggle">
+                <span>
+                  <strong>JanusAI</strong>
+                  {#if $prefs.showHelp}
+                    <small>Central experimental de agentes geoespaciais.</small>
+                  {/if}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={$janusAiStatus.enabled}
+                  disabled={$janusAiStatus.busy}
+                  onchange={(e) => onJanusAiOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
+                />
+              </label>
+            {/if}
+            {#each $installedModules as mod (mod.id)}
+              <label class="toggle">
+                <span>
+                  <strong>{mod.manifest.name}</strong>
+                  {#if $prefs.showHelp && mod.manifest.description}
+                    <small>{mod.manifest.description}</small>
+                  {/if}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={mod.enabled}
+                  onchange={(e) => onModuleToggle(mod.id, (e.currentTarget as HTMLInputElement).checked)}
+                />
+              </label>
+            {/each}
+          </div>
+        </Card>
+
+        <Card title="Atualizações">
+          <label class="toggle">
+            <span><strong>Verificar e baixar ao abrir</strong></span>
+            <input
+              type="checkbox"
+              checked={$updaterStatus.automatic}
+              disabled={!$updaterStatus.supported || $updaterStatus.busy}
+              onchange={(e) => onToggleAutoUpdate((e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
+          <p class="small" role="status">{$updaterStatus.message}</p>
+          <div class="position-buttons">
+            <Button
+              variant="secondary"
+              disabled={!$updaterStatus.supported || $updaterStatus.busy}
+              onclick={onCheckUpdate}
+            >
+              Verificar agora
+            </Button>
+            {#if $updaterStatus.ready}
+              <Button variant="primary" style="width:auto;" disabled={$updaterStatus.busy} onclick={onApplyUpdate}>
+                Atualizar e reabrir
+              </Button>
+            {/if}
+          </div>
+        </Card>
+      {:else if $settingsSection === 'appearance'}
+        <Card title="Visual" badge={$prefs.theme === 'dark' ? 'Escuro' : 'Claro'}>
+          <div class="clean-toggles-group">
+            <label class="toggle">
+              <span>
+                <strong>Tema escuro</strong>
+                {#if $prefs.showHelp}
+                  <small>Alterna entre o tema claro suave e o tema escuro.</small>
+                {/if}
+              </span>
+              <input
+                id="settings-dark-toggle"
+                type="checkbox"
+                checked={$prefs.theme === 'dark'}
+                onchange={(e) => setTheme((e.currentTarget as HTMLInputElement).checked ? 'dark' : 'light')}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Cantos arredondados</strong>
+                {#if $prefs.showHelp}
+                  <small>Desative para usar cantos quadrados retos.</small>
+                {/if}
+              </span>
+              <input
+                id="rounded-corners-toggle"
+                type="checkbox"
+                checked={$prefs.corners === 'rounded'}
+                onchange={(e) => setCornerMode((e.currentTarget as HTMLInputElement).checked ? 'rounded' : 'square')}
+              />
+            </label>
+          </div>
+
+          <label class="range-label" for="opacity" style="display:flex;justify-content:space-between;font-size:11px;margin-top:10px;font-weight:700;color:var(--ink-secondary);">
+            <span>Opacidade</span>
+            <output>{$prefs.opacity}%</output>
+          </label>
           <input
-            type="checkbox"
-            checked={$prefs.shortcuts}
+            id="opacity"
+            type="range"
+            min="25"
+            max="100"
+            value={$prefs.opacity}
+            oninput={(e) =>
+              updatePrefs(
+                (p) => {
+                  p.opacity = Number((e.currentTarget as HTMLInputElement).value);
+                },
+                false
+              )}
+            onchange={() => void savePrefs()}
+          />
+        </Card>
+
+        <Card title="Fontes" badge={FONT_PRESETS.find((f) => f.id === $prefs.fontPreset)?.label ?? 'Padrão'}>
+          <select
+            id="settings-font-preset"
+            aria-label="Fonte da interface"
+            value={$prefs.fontPreset}
+            onchange={(e) => setFontPreset((e.currentTarget as HTMLSelectElement).value as FontPreset)}
+          >
+            {#each FONT_PRESETS as preset (preset.id)}
+              <option value={preset.id}>{preset.label}</option>
+            {/each}
+          </select>
+
+          <div style="margin-top:10px;">
+            <FontsPanel {onSelectFont} {onRestoreFont} />
+          </div>
+        </Card>
+
+        <Card title="Experiência">
+          <div class="clean-toggles-group">
+            <label class="toggle">
+              <span>
+                <strong>Personagem animado</strong>
+                {#if $prefs.showHelp}
+                  <small>Desligue para ocultar o Janus e centralizar o nome no cabeçalho.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.assistant}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.assistant = checked;
+                  });
+                  void tauriService.setTracking(checked);
+                  if (checked) reactMascot('wave', 'wave');
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <span>
+                <strong>Sons</strong>
+                {#if $prefs.showHelp}
+                  <small>Reações sonoras sintetizadas ao abrir, copiar, buscar e interagir.</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.sound}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.sound = checked;
+                  });
+                  if (checked) reactMascot('happy', 'connected');
+                }}
+              />
+            </label>
+            <label class="toggle settings-hover-help">
+              <span>
+                <strong>Mostrar ajudas</strong>
+                <small class={['settings-hover-hint', $prefs.showHelp && 'always-shown']}>
+                  Exibe dicas de atalhos e descrições em todo o aplicativo.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showHelp}
+                onchange={(e) =>
+                  updatePrefs((p) => {
+                    p.showHelp = (e.currentTarget as HTMLInputElement).checked;
+                  })}
+              />
+            </label>
+          </div>
+        </Card>
+      {:else if $settingsSection === 'shortcuts'}
+        <Card title="Teclado" badge={$prefs.prefix === 'Control+Shift' ? 'Ctrl + Shift' : 'Alt + Shift'}>
+          <label class="toggle">
+            <span>
+              <strong>Atalhos globais</strong>
+              {#if $prefs.showHelp}
+                <small>{tauriService.isNative ? 'Usar mesmo em outro programa.' : 'Disponíveis no aplicativo Windows.'}</small>
+              {/if}
+            </span>
+            <input
+              type="checkbox"
+              checked={$prefs.shortcuts}
+              disabled={!tauriService.isNative}
+              onchange={async (e) => {
+                updatePrefs((p) => {
+                  p.shortcuts = (e.currentTarget as HTMLInputElement).checked;
+                });
+                await configureAppShortcuts();
+              }}
+            />
+          </label>
+
+          <label class="field-label" for="prefix">COMBINAÇÃO</label>
+          <select
+            id="prefix"
+            value={$prefs.prefix}
             disabled={!tauriService.isNative}
             onchange={async (e) => {
               updatePrefs((p) => {
-                p.shortcuts = (e.currentTarget as HTMLInputElement).checked;
+                p.prefix = (e.currentTarget as HTMLSelectElement).value;
               });
               await configureAppShortcuts();
             }}
-          />
-        </label>
-
-        <label class="field-label" for="prefix">COMBINAÇÃO</label>
-        <select
-          id="prefix"
-          value={$prefs.prefix}
-          disabled={!tauriService.isNative}
-          onchange={async (e) => {
-            updatePrefs((p) => {
-              p.prefix = (e.currentTarget as HTMLSelectElement).value;
-            });
-            await configureAppShortcuts();
-          }}
-        >
-          <option value="Control+Shift">Ctrl + Shift</option>
-          <option value="Alt+Shift">Alt + Shift</option>
-        </select>
-
-        {#if $prefs.showHelp}
-          <p class="small">
-            1 a 9 abre as categorias 1 a 9; 0 abre a categoria 10. Clique no atalho de um grupo para personalizar.
-          </p>
-        {/if}
-
-        <dl class="shortcut-reference">
-          <div><dt>Painel</dt><dd>Ctrl + Shift + D</dd></div>
-          <div><dt>Chat</dt><dd>Ctrl + Shift + Espaço</dd></div>
-          <div><dt>Pesquisa</dt><dd>Ctrl + Shift + F</dd></div>
-        </dl>
-
-        {#if $shortcutError}
-          <p class="error" role="alert">{$shortcutError}</p>
-        {/if}
-      </Card>
-
-      <Card title="Menu de seleção">
-        <label class="toggle">
-          <span>
-            <strong>Orientações nos atalhos</strong>
-            {#if $prefs.showHelp}
-              <small>Exibe as instruções abaixo do título ao abrir uma categoria pelo teclado.</small>
-            {/if}
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showPickerGuidance}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.showPickerGuidance = (e.currentTarget as HTMLInputElement).checked;
-              })}
-          />
-        </label>
-      </Card>
-    {:else if $settingsSection === 'agent'}
-      <Card
-        title="Agente"
-        description={$prefs.showHelp ? 'Opcional. Escolha o formato da API, informe o modelo e confirme para testar a conexão.' : ''}
-      >
-        <label class="field-label" for="agent-provider">PROVEDOR / FORMATO</label>
-        <select
-          id="agent-provider"
-          value={agentProvider}
-          disabled={$aiBusy}
-          onchange={(e) => changeProvider(e.currentTarget.value)}
-        >
-          <option value="gemini">Google Gemini</option>
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic Claude</option>
-          <option value="groq">Groq Cloud</option>
-          <option value="ollama">Ollama · local, sem chave</option>
-          <option value="compatible">API compatível com Chat Completions</option>
-        </select>
-
-        <label class="field-label" for="agent-url">URL BASE DA API</label>
-        <input
-          id="agent-url"
-          maxlength="500"
-          readonly={agentProvider !== 'compatible'}
-          placeholder="https://seu-provedor.example/v1"
-          disabled={$aiBusy}
-          oninput={() => { agentKey = ''; models = []; }}
-          bind:value={agentUrl}
-        />
-        <p class="small">{agentProvider === 'ollama' ? 'Abra o Ollama e baixe um modelo de conversa com suporte a ferramentas.' : agentProvider === 'gemini' ? 'Use uma chave da Gemini API criada no Google AI Studio. Liste os modelos antes de testar.' : providerFormatHelp(agentProvider)}</p>
-        {#if agentProvider !== 'ollama'}
-
-        <label class="field-label" for="agent-key">CHAVE API</label>
-        <input
-          id="agent-key"
-          type="password"
-          autocomplete="off"
-          placeholder="Cole a chave do provedor selecionado"
-          disabled={$aiBusy}
-          oninput={() => { models = []; }}
-          bind:value={agentKey}
-        />
-        {/if}
-        <Button variant="secondary" disabled={$aiBusy} onclick={() => void listModels()}>Listar modelos</Button>
-        {#if models.length}
-          <select aria-label="Escolher modelo do catálogo" value={agentModel} onchange={(e) => {agentModel=e.currentTarget.value;}}>
-            <option value="">Escolha um modelo</option>
-            {#each models as id}<option value={id}>{id}</option>{/each}
+          >
+            <option value="Control+Shift">Ctrl + Shift</option>
+            <option value="Alt+Shift">Alt + Shift</option>
           </select>
-        {/if}
 
-        <label class="field-label" for="agent-model">MODELO</label>
-        <input
-          id="agent-model"
-          maxlength="160"
-          placeholder="Identificador do modelo no provedor"
-          bind:value={agentModel}
-        />
+          {#if $prefs.showHelp}
+            <p class="small">
+              1 a 9 abre as categorias 1 a 9; 0 abre a categoria 10. Clique no atalho de um grupo para personalizar.
+            </p>
+          {/if}
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
-          <div>
-            <label class="field-label" style="margin-top:0;" for="agent-temperature">TEMPERATURA (0–2)</label>
+          <dl class="shortcut-reference">
+            <div><dt>Painel</dt><dd>Ctrl + Shift + D</dd></div>
+            <div><dt>Chat</dt><dd>Ctrl + Shift + Espaço</dd></div>
+            <div><dt>Pesquisa</dt><dd>Ctrl + Shift + F</dd></div>
+          </dl>
+
+          {#if $shortcutError}
+            <p class="error" role="alert">{$shortcutError}</p>
+          {/if}
+        </Card>
+
+        <Card title="Menu de seleção">
+          <label class="toggle">
+            <span>
+              <strong>Orientações nos atalhos</strong>
+              {#if $prefs.showHelp}
+                <small>Exibe as instruções abaixo do título ao abrir uma categoria pelo teclado.</small>
+              {/if}
+            </span>
             <input
-              id="agent-temperature"
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
-              placeholder="0.2"
-              bind:value={agentTemperature}
+              type="checkbox"
+              checked={$prefs.showPickerGuidance}
+              onchange={(e) =>
+                updatePrefs((p) => {
+                  p.showPickerGuidance = (e.currentTarget as HTMLInputElement).checked;
+                })}
             />
-          </div>
-          <div>
-            <label class="field-label" style="margin-top:0;" for="agent-max-tokens">MÁX. TOKENS</label>
-            <input
-              id="agent-max-tokens"
-              type="number"
-              min="64"
-              max="65536"
-              step="1"
-              placeholder="2048"
-              bind:value={agentMaxTokens}
-            />
-          </div>
-        </div>
-
-        <div style="display:flex;gap:8px;margin-top:12px;">
-          <Button variant="primary" disabled={$aiBusy} onclick={() => void handleConnectAi()}>
-            Confirmar e conectar
-          </Button>
-          <Button
-            variant="secondary"
-            style="width:auto;padding:0 10px;flex-shrink:0;"
+          </label>
+        </Card>
+      {:else if $settingsSection === 'agent'}
+        <Card
+          title="Agente"
+          badge={$connectedAgent ? 'Ativo' : 'Opcional'}
+          description={$prefs.showHelp ? 'Opcional. Escolha o formato da API, informe o modelo e confirme para testar a conexão.' : ''}
+        >
+          <label class="field-label" for="agent-provider">PROVEDOR / FORMATO</label>
+          <select
+            id="agent-provider"
+            value={agentProvider}
             disabled={$aiBusy}
-            onclick={() => void handleTestAi()}
+            onchange={(e) => changeProvider(e.currentTarget.value)}
           >
-            Testar
-          </Button>
-          <Button
-            variant="secondary"
-            style="width:38px;padding:0;flex-shrink:0;"
-            disabled={$aiBusy}
-            aria-label="Remover conexão IA"
-            title={$prefs.showHelp ? 'Remover conexão IA' : undefined}
-            onclick={() => void handleRemoveAi()}
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
-            </svg>
-          </Button>
-        </div>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="groq">Groq Cloud</option>
+            <option value="ollama">Ollama · local, sem chave</option>
+            <option value="compatible">API compatível com Chat Completions</option>
+          </select>
 
-        <p class="small" role="status">{$aiStatusMessage}</p>
-      </Card>
-
-      <Card title="Recepção">
-        <label class="toggle">
-          <span><strong>Recepção criativa com IA</strong></span>
+          <label class="field-label" for="agent-url">URL BASE DA API</label>
           <input
-            type="checkbox"
-            checked={$prefs.autoGreeting}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.autoGreeting = (e.currentTarget as HTMLInputElement).checked;
-              })}
+            id="agent-url"
+            maxlength="500"
+            readonly={agentProvider !== 'compatible'}
+            placeholder="https://seu-provedor.example/v1"
+            disabled={$aiBusy}
+            oninput={() => {
+              agentKey = '';
+              models = [];
+            }}
+            bind:value={agentUrl}
           />
-        </label>
-      </Card>
-    {/if}
-  </div>
+          {#if $prefs.showHelp}
+            <p class="small">
+              {agentProvider === 'ollama'
+                ? 'Abra o Ollama e baixe um modelo de conversa com suporte a ferramentas.'
+                : agentProvider === 'gemini'
+                  ? 'Use uma chave da Gemini API criada no Google AI Studio. Liste os modelos antes de testar.'
+                  : providerFormatHelp(agentProvider)}
+            </p>
+          {/if}
+          {#if agentProvider !== 'ollama'}
+            <label class="field-label" for="agent-key">CHAVE API</label>
+            <input
+              id="agent-key"
+              type="password"
+              autocomplete="off"
+              placeholder="Cole a chave do provedor selecionado"
+              disabled={$aiBusy}
+              oninput={() => {
+                models = [];
+              }}
+              bind:value={agentKey}
+            />
+          {/if}
+          <div style="margin-top:8px;">
+            <Button variant="secondary" disabled={$aiBusy} onclick={() => void listModels()}>Listar modelos</Button>
+          </div>
+          {#if models.length}
+            <select
+              aria-label="Escolher modelo do catálogo"
+              style="margin-top:8px;"
+              value={agentModel}
+              onchange={(e) => {
+                agentModel = e.currentTarget.value;
+              }}
+            >
+              <option value="">Escolha um modelo</option>
+              {#each models as id}<option value={id}>{id}</option>{/each}
+            </select>
+          {/if}
+
+          <label class="field-label" for="agent-model">MODELO</label>
+          <input
+            id="agent-model"
+            maxlength="160"
+            placeholder="Identificador do modelo no provedor"
+            bind:value={agentModel}
+          />
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
+            <div>
+              <label class="field-label" style="margin-top:0;" for="agent-temperature">TEMPERATURA (0–2)</label>
+              <input
+                id="agent-temperature"
+                type="number"
+                min="0"
+                max="2"
+                step="0.1"
+                placeholder="0.2"
+                bind:value={agentTemperature}
+              />
+            </div>
+            <div>
+              <label class="field-label" style="margin-top:0;" for="agent-max-tokens">MÁX. TOKENS</label>
+              <input
+                id="agent-max-tokens"
+                type="number"
+                min="64"
+                max="65536"
+                step="1"
+                placeholder="2048"
+                bind:value={agentMaxTokens}
+              />
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-top:12px;">
+            <Button variant="primary" disabled={$aiBusy} onclick={() => void handleConnectAi()}>
+              Confirmar e conectar
+            </Button>
+            <Button
+              variant="secondary"
+              style="width:auto;padding:0 10px;flex-shrink:0;"
+              disabled={$aiBusy}
+              onclick={() => void handleTestAi()}
+            >
+              Testar
+            </Button>
+            <Button
+              variant="secondary"
+              style="width:38px;padding:0;flex-shrink:0;"
+              disabled={$aiBusy}
+              aria-label="Remover conexão IA"
+              title={$prefs.showHelp ? 'Remover conexão IA' : undefined}
+              onclick={() => void handleRemoveAi()}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+              </svg>
+            </Button>
+          </div>
+
+          <p class="small" role="status">{$aiStatusMessage}</p>
+        </Card>
+      {/if}
+    </div>
+  {/key}
 </Modal>
 
+{#if confirmResetModalOpen}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    class="reset-confirm-backdrop"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="reset-confirm-title"
+    aria-describedby="reset-confirm-desc"
+    tabindex="-1"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) confirmResetModalOpen = false;
+    }}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        confirmResetModalOpen = false;
+      }
+    }}
+  >
+    <div class="reset-confirm-dialog animate-pop">
+      <div class="reset-confirm-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+        </svg>
+      </div>
+      <h3 id="reset-confirm-title">Tem certeza que deseja apagar as preferências?</h3>
+      <p id="reset-confirm-desc">
+        Todas as suas personalizações locais serão restauradas ao padrão inicial do Janus.
+      </p>
+      <div class="reset-confirm-actions">
+        <button type="button" class="reset-confirm-danger" onclick={handleConfirmResetPreferences}>
+          Apagar preferências
+        </button>
+        <button
+          type="button"
+          class="reset-confirm-cancel"
+          onclick={() => {
+            confirmResetModalOpen = false;
+          }}
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .settings-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .settings-section-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    animation: settingsPaneEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes settingsPaneEnter {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .clean-toggles-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .clean-toggles-group :global(.toggle) {
+    padding: 7px 10px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid transparent;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+
+  .clean-toggles-group :global(.toggle:hover) {
+    border-color: var(--border-control);
+    background: var(--surface-card);
+  }
+
   .account-summary {
     display: flex;
     align-items: center;
@@ -951,12 +1084,37 @@
     gap: 10px;
     margin-bottom: 10px;
     flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .account-badge-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .account-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #fff;
+    background: linear-gradient(135deg, #2d6288 0%, #4b89b4 100%);
+    box-shadow: 0 3px 8px rgba(45, 98, 136, 0.24);
+    flex-shrink: 0;
   }
 
   .account-identity {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
   }
 
@@ -988,6 +1146,46 @@
   .prefs-status-pill.saving {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+
+  .account-actions-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .danger-reset-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(200, 48, 35, 0.38);
+    background: rgba(200, 48, 35, 0.1);
+    color: #c62828;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease, transform 0.14s ease;
+  }
+
+  :global([data-theme='dark']) .danger-reset-btn {
+    background: rgba(229, 83, 75, 0.16);
+    border-color: rgba(229, 83, 75, 0.45);
+    color: #ff7b72;
+  }
+
+  .danger-reset-btn:hover {
+    background: #c62828;
+    border-color: #c62828;
+    color: #ffffff;
+  }
+
+  :global([data-theme='dark']) .danger-reset-btn:hover {
+    background: #d3382f;
+    border-color: #d3382f;
+    color: #ffffff;
   }
 
   .sector-readonly-row {
@@ -1030,7 +1228,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-    margin-top: 6px;
+    margin-top: 4px;
   }
 
   .anchor-mode-grid-3 {
@@ -1042,7 +1240,7 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    padding: 8px 6px;
+    padding: 9px 6px;
   }
 
   .anchor-mode-btn {
@@ -1057,7 +1255,7 @@
     color: var(--ink-primary);
     cursor: pointer;
     text-align: left;
-    transition: border-color 0.2s ease, background 0.2s ease;
+    transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
   }
 
   .anchor-mode-btn strong {
@@ -1067,6 +1265,7 @@
 
   .anchor-mode-btn:hover {
     border-color: var(--accent);
+    transform: translateY(-1px);
   }
 
   .anchor-mode-btn.active {
@@ -1126,5 +1325,105 @@
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
+  }
+
+  /* Dedicated Red vs White-with-blue-border Confirmation Screen */
+  .reset-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(18, 28, 38, 0.48);
+    backdrop-filter: blur(4px);
+  }
+
+  .reset-confirm-dialog {
+    width: 100%;
+    max-width: 360px;
+    background: var(--surface-modal);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-modal);
+    padding: 20px 18px 18px;
+    box-shadow: 0 20px 54px rgba(10, 20, 32, 0.36);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .reset-confirm-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(200, 48, 35, 0.12);
+    color: #c83023;
+    margin-bottom: 2px;
+  }
+
+  .reset-confirm-dialog h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.3;
+    color: var(--ink-primary);
+  }
+
+  .reset-confirm-dialog p {
+    margin: 0 0 6px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+  }
+
+  .reset-confirm-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+    margin-top: 4px;
+  }
+
+  .reset-confirm-danger {
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid #c83023;
+    background: #c83023;
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(200, 48, 35, 0.25);
+    transition: background 0.18s ease, transform 0.14s ease;
+  }
+
+  .reset-confirm-danger:hover {
+    background: #b02519;
+    border-color: #b02519;
+    transform: translateY(-1px);
+  }
+
+  .reset-confirm-cancel {
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid #2b6cb0;
+    background: #ffffff;
+    color: #2b6cb0;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease, transform 0.14s ease;
+  }
+
+  .reset-confirm-cancel:hover {
+    background: #f0f7ff;
+    border-color: #1e5288;
+    color: #1e5288;
+    transform: translateY(-1px);
   }
 </style>

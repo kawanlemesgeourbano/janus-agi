@@ -19,6 +19,7 @@
   import { openChat, openSettings, resetProjectFilters, showPage } from '../../app/navigation';
   import { Sound } from '../../modules/avatar/sound';
   import { activePluginPanels } from '../../modules/plugins/registry';
+  import { visionActive } from '../../modules/vision/monitor';
 
   function handleCityChange(e: Event) {
     const id = (e.currentTarget as HTMLSelectElement).value;
@@ -109,7 +110,12 @@
           showPage('divergences');
         }}
       >
-        <span>Divergências</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+          </svg>
+          <span>Divergências</span>
+        </span>
         <span class="pill-count">{$groups.length}</span>
       </button>
     {/if}
@@ -120,28 +126,55 @@
         class={['sidebar-nav-btn', $activePage === 'parameters' && 'active']}
         onclick={() => showPage('parameters')}
       >
-        <span>Parâmetros</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+          </svg>
+          <span>Parâmetros</span>
+        </span>
         <span class="pill-count">{$filledParameters.length}</span>
       </button>
     {/if}
 
     {#if $prefs.showOficina}
       <button type="button" class={['sidebar-nav-btn', $activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>
-        <span>Check e Guias</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          <span>Check</span>
+        </span>
       </button>
     {/if}
+
     {#if $prefs.showVision}
       <button type="button" class={['sidebar-nav-btn', $activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>
-        <span>Vision</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>Vision</span>
+        </span>
+        {#if $visionActive}
+          <span class="pill-count vision-on">ON</span>
+        {/if}
       </button>
     {/if}
-      {#each $activePluginPanels as panel (panel.id)}
+
+    {#each $activePluginPanels as panel (panel.id)}
       <button
         type="button"
         class={['sidebar-nav-btn', $activePage === `module:${panel.id}` && 'active']}
         onclick={() => showPage(`module:${panel.id}`)}
       >
-        <span>{panel.tabLabel}</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2Z" />
+          </svg>
+          <span>{panel.tabLabel}</span>
+        </span>
         <span class="pill-count">{panel.items.length}</span>
       </button>
     {/each}
@@ -155,7 +188,12 @@
           void openChat();
         }}
       >
-        <span>JanusAI</span>
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4L12 3Z" />
+          </svg>
+          <span>JanusAI</span>
+        </span>
         <span class="pill-count">{$janusAiStatus.sidecar.running ? 'ON' : 'Geo'}</span>
       </button>
     {/if}
@@ -165,12 +203,42 @@
       class={['sidebar-nav-btn', $activePage === 'plugins' && 'active']}
       onclick={() => showPage('plugins')}
     >
-      <span>Plugins+</span>
+      <span class="nav-item-label">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span>Plugins+</span>
+      </span>
       <span class="pill-count">+</span>
     </button>
 
     <button type="button" class="sidebar-nav-btn" onclick={() => openSettings('general')}>
-      <span>Configurações</span>
+      <span class="nav-item-label">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.41 1.09H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+        </svg>
+        <span>Configurações</span>
+      </span>
     </button>
   </nav>
 </aside>
+
+<style>
+  .nav-item-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .nav-item-label svg {
+    flex-shrink: 0;
+    opacity: 0.82;
+  }
+
+  .pill-count.vision-on {
+    background: rgba(34, 139, 94, 0.18);
+    color: var(--success);
+  }
+</style>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Vision from "../../modules/vision/Vision.svelte";
+  import { deactivateVision, visionActive, visionLive } from "../../modules/vision/monitor";
   import {activeCity as visionCity} from "../../app/state";
   import Oficina from "../../modules/oficina/Oficina.svelte";
   import { directText } from '../../models/model.mjs';
@@ -267,10 +268,12 @@
         </button>
       {/if}
       {#if $prefs.showOficina}
-        <button type="button" class={[$activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check e Guias</button>
+        <button type="button" class={[$activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check</button>
       {/if}
       {#if $prefs.showVision}
-        <button type="button" class={[$activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>Vision</button>
+        <button type="button" class={[$activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>
+          Vision {#if $visionActive}<span>ON</span>{/if}
+        </button>
       {/if}
       {#each $activePluginPanels as panel (panel.id)}
         <button
@@ -318,6 +321,24 @@
   <!-- Page: Divergences -->
   {#if $activePage === 'divergences' && ($prefs.showDivergences || $searchOverride)}
     <section id="divergences-page" class="content-page">
+      {#if $visionActive}
+        <div class="vision-realtime-strip" role="status">
+          <div class="vision-strip-readings">
+            <span class="vision-strip-dot" aria-hidden="true"></span>
+            <strong>Vision ativo</strong>
+            <span class="vision-strip-chip">
+              Lote: <b>{$visionLive.lotValue ? `${$visionLive.lotValue} m²` : $visionLive.lotZero ? '0,00 m²' : 'lendo…'}</b>
+            </span>
+            <span class="vision-strip-chip">
+              Construção: <b>{$visionLive.builtValue ? `${$visionLive.builtValue} m²` : $visionLive.builtZero ? '0,00 m²' : 'lendo…'}</b>
+            </span>
+          </div>
+          <div class="vision-strip-actions">
+            <button type="button" onclick={() => showPage('vision')}>Ajustar</button>
+            <button type="button" class="strip-off" onclick={() => deactivateVision()}>Desativar</button>
+          </div>
+        </div>
+      {/if}
       <div class="radial-div-toolbar" aria-label="Controles de divergências no menu circular">
         <div class="radial-div-row">
           <select
@@ -624,27 +645,113 @@
     </section>
   {/if}
 
-  <!-- Footer -->
-  {#if $activePage !== 'plugins' && $activePage !== 'oficina' && $activePage !== 'vision'}
-    <footer class="app-footer">
-      <span id="shortcut-hint" data-help>
-        {tauriService.isNative && $prefs.shortcuts
-          ? 'Ctrl + Shift + D · abrir / recolher'
-          : 'Cópia local · seus dados ficam aqui'}
-      </span>
-      <img class="gi-logo" src="./gi-logo.png" alt="GI Geotecnologia" width="38" height="34" decoding="async" />
-      <button
-        id="about"
-        type="button"
-        class="release-button"
-        aria-label={`Sobre o Janus ${APP_VERSION}`}
-        onclick={() => {
-          activeModal.set('about');
-          reactMascot('proud', 'navigate');
-        }}
-      >
-        Janus {APP_VERSION}
-      </button>
-    </footer>
-  {/if}
+  <!-- Fixed Footer (GI logo centered, version right-aligned on all pages) -->
+  <footer class="app-footer">
+    <span id="shortcut-hint" data-help>
+      {tauriService.isNative && $prefs.shortcuts
+        ? 'Ctrl + Shift + D · abrir / recolher'
+        : 'Cópia local · seus dados ficam aqui'}
+    </span>
+    <img class="gi-logo" src="./gi-logo.png" alt="GI Geotecnologia" width="38" height="34" decoding="async" />
+    <button
+      id="about"
+      type="button"
+      class="release-button"
+      aria-label={`Sobre o Janus ${APP_VERSION}`}
+      onclick={() => {
+        activeModal.set('about');
+        reactMascot('proud', 'navigate');
+      }}
+    >
+      Janus {APP_VERSION}
+    </button>
+  </footer>
 </section>
+
+<style>
+  .vision-realtime-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: linear-gradient(90deg, rgba(34, 139, 94, 0.12) 0%, var(--surface-card-strong) 75%);
+    border: 1px solid rgba(34, 139, 94, 0.34);
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .vision-strip-readings {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .vision-strip-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 0 3px rgba(34, 139, 94, 0.18);
+    animation: stripPulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes stripPulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.4;
+    }
+  }
+
+  .vision-strip-chip {
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--ink-secondary);
+    font-size: 10.5px;
+  }
+
+  .vision-strip-chip b {
+    color: var(--ink-primary);
+  }
+
+  .vision-strip-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .vision-strip-actions button {
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--ink-primary);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .vision-strip-actions button:hover {
+    border-color: var(--accent);
+  }
+
+  .vision-strip-actions button.strip-off {
+    color: #c62828;
+    border-color: rgba(198, 40, 40, 0.35);
+  }
+
+  .vision-strip-actions button.strip-off:hover {
+    background: #c62828;
+    border-color: #c62828;
+    color: #ffffff;
+  }
+</style>

@@ -47,7 +47,7 @@
 <div class="desk">
  <div class="bar">
   <button type="button" onclick={()=>showPage('divergences')}>← Voltar</button>
-  <button type="button" class={{chosen:!guide}} onclick={()=>{guide=false;msg='';limit=30}}>Janus Check</button>
+  <button type="button" class={{chosen:!guide}} onclick={()=>{guide=false;msg='';limit=30}}>Check</button>
   <button type="button" class={{chosen:guide}} onclick={()=>{guide=true;msg='';limit=30}}>Guias e exemplos</button>
  </div>
  <div class="scroll">
