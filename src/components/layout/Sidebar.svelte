@@ -125,8 +125,16 @@
       </button>
     {/if}
 
-    <button type="button" class={['sidebar-nav-btn', $activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check e Guias</button>
-    <button type="button" class={['sidebar-nav-btn', $activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>Vision</button>
+    {#if $prefs.showOficina}
+      <button type="button" class={['sidebar-nav-btn', $activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>
+        <span>Check e Guias</span>
+      </button>
+    {/if}
+    {#if $prefs.showVision}
+      <button type="button" class={['sidebar-nav-btn', $activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>
+        <span>Vision</span>
+      </button>
+    {/if}
       {#each $activePluginPanels as panel (panel.id)}
       <button
         type="button"

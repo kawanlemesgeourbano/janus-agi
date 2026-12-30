@@ -266,8 +266,12 @@
           Parâmetros <span id="parameters-count">{$filledParameters.length}</span>
         </button>
       {/if}
-      <button type="button" class={['', $activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check e Guias</button>
-      <button type="button" class={['', $activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>Vision</button>
+      {#if $prefs.showOficina}
+        <button type="button" class={[$activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check e Guias</button>
+      {/if}
+      {#if $prefs.showVision}
+        <button type="button" class={[$activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>Vision</button>
+      {/if}
       {#each $activePluginPanels as panel (panel.id)}
         <button
           type="button"
@@ -296,12 +300,13 @@
         <Button
           id="settings"
           variant="secondary"
-          style="padding:0;width:29px;height:29px;"
+          class="settings-gear-btn"
+          style="padding:0;width:29px;height:29px;background:var(--surface-control);border-color:var(--border-control);color:var(--accent);"
           aria-label="Abrir configurações"
           title={$prefs.showHelp ? 'Configurações' : undefined}
           onclick={() => openSettings('general')}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="m9.7 3-.5 2-1.5.9-2-.5-2.3 4 1.5 1.4v1.8L3.4 14l2.3 4 2-.5 1.5.9.5 2h4.6l.5-2 1.5-.9 2 .5 2.3-4-1.5-1.4v-1.8l1.5-1.4-2.3-4-2 .5-1.5-.9-.5-2z" />
             <circle cx="12" cy="12" r="3" />
           </svg>
@@ -627,7 +632,7 @@
           ? 'Ctrl + Shift + D · abrir / recolher'
           : 'Cópia local · seus dados ficam aqui'}
       </span>
-      <img class="gi-logo" src="./gi-logo.jpg" alt="GI Geotecnologia" width="38" height="35" decoding="async" />
+      <img class="gi-logo" src="./gi-logo.png" alt="GI Geotecnologia" width="38" height="34" decoding="async" />
       <button
         id="about"
         type="button"

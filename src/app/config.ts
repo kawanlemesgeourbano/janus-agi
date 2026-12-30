@@ -43,7 +43,7 @@ export type PositionPoint = { x: number; y: number };
 export type PositionSlots = [PositionPoint | null, PositionPoint | null, PositionPoint | null];
 
 export type PageId = 'vision' | 'oficina' | 'divergences' | 'parameters' | 'plugins' | `module:${string}`;
-export type SettingsSection = 'general' | 'personalization' | 'appearance' | 'shortcuts' | 'agent';
+export type SettingsSection = 'general' | 'appearance' | 'shortcuts' | 'agent';
 export type ActiveModal =
   | null
   | 'settings'
@@ -87,6 +87,8 @@ export type Prefs = {
   welcomeCache?: { key: string; text: string };
   showDivergences: boolean;
   showParameters: boolean;
+  showOficina: boolean;
+  showVision: boolean;
   showPickerGuidance: boolean;
   smartTransparency: boolean;
   corners: CornerMode;
@@ -107,11 +109,13 @@ export type Prefs = {
 export const EMPTY_PROJECT: City = { id: '', name: 'Nenhum projeto', source: '', items: [] };
 
 export const DEFAULT_PREFS: Prefs = {
-  settingsVersion: 17,
-  showHelp: true,
+  settingsVersion: 18,
+  showHelp: false,
   autoGreeting: true,
   showDivergences: true,
   showParameters: true,
+  showOficina: true,
+  showVision: true,
   showPickerGuidance: true,
   name: '',
   authMode: '',
@@ -131,7 +135,7 @@ export const DEFAULT_PREFS: Prefs = {
   assistant: true,
   sound: true,
   pinned: true,
-  opacity: 96,
+  opacity: 100,
   divergenceOpacity: 100,
   copyMode: 'paste',
   hover: true,
@@ -238,6 +242,8 @@ export function sanitizePrefs(saved: unknown, baseCatalog: City[]): { prefs: Pre
     'showPickerGuidance',
     'showDivergences',
     'showParameters',
+    'showOficina',
+    'showVision',
     'autoGreeting',
     'showHelp'
   ] as const) {

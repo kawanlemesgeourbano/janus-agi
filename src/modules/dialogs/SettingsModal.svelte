@@ -13,7 +13,7 @@
     type FontPreset,
     type SettingsSection
   } from '../../app/config';
-  import { activePluginPanels } from '../plugins/registry';
+  import { installedModules } from '../plugins/registry';
   import {
     activeModal,
     activePage,
@@ -107,6 +107,7 @@
   let agentMaxTokens = $state('2048');
   let confirmReset = $state(false);
   let showSavedSlots = $state(false);
+  let nameDraft = $state('');
 
   let open = $derived($activeModal === 'settings');
   let isSavedSlotAnchor = $derived($prefs.anchor.startsWith('slot-'));
@@ -121,6 +122,7 @@
     if (open) {
       confirmReset = false;
       showSavedSlots = $prefs.anchor.startsWith('slot-');
+      nameDraft = $prefs.name;
       const cfg = $connectedAgent ?? {
         provider: 'gemini',
         baseUrl: PROVIDER_DEFAULTS.gemini,
@@ -155,7 +157,7 @@
   }
 
   function handleSectionKeydown(e: KeyboardEvent, current: SettingsSection) {
-    const visible: SettingsSection[] = ['general', 'personalization', 'appearance', 'shortcuts', 'agent'];
+    const visible: SettingsSection[] = ['general', 'appearance', 'shortcuts', 'agent'];
     const idx = visible.indexOf(current);
     let next = idx;
     if (e.key === 'ArrowRight') next = (idx + 1) % visible.length;
@@ -265,7 +267,6 @@
     <div class="settings-nav" role="tablist" aria-label="Grupos de configurações" style="padding:10px 0 0;border:0;">
       {#each [
         ['general', 'Geral'],
-        ['personalization', 'Personalização'],
         ['appearance', 'Aparência'],
         ['shortcuts', 'Atalhos'],
         ['agent', 'Agente']
@@ -297,9 +298,11 @@
               <span>Conta local</span>
             {/if}
           </div>
-          <span class={['prefs-status-pill', $prefsSaved ? 'saved' : 'saving']} role="status">
-            {$prefsSaved ? 'Preferências salvas' : 'Salvando…'}
-          </span>
+          {#if $authUser}
+            <span class={['prefs-status-pill', $prefsSaved ? 'saved' : 'saving']} role="status">
+              {$prefsSaved ? 'Preferências salvas' : 'Salvando…'}
+            </span>
+          {/if}
         </div>
 
         <div class="position-buttons">
@@ -331,10 +334,10 @@
           id="user-name"
           maxlength="100"
           placeholder={$systemName || 'Seu nome'}
-          value={$prefs.name}
-          oninput={(e) =>
+          bind:value={nameDraft}
+          oninput={() =>
             updatePrefs((p) => {
-              p.name = (e.currentTarget as HTMLInputElement).value;
+              p.name = nameDraft;
             })}
         />
 
@@ -344,7 +347,10 @@
         </div>
       </Card>
 
-      <Card title="Janela">
+      <Card
+        title="Janela"
+        description={$prefs.showHelp ? 'Defina a posição do Janus e o comportamento ao interagir.' : ''}
+      >
         <div class="anchor-mode-grid anchor-mode-grid-3">
           <button
             type="button"
@@ -418,7 +424,12 @@
 
         <div style="margin-top:8px;">
           <label class="toggle">
-            <span><strong>Fixar painel</strong></span>
+            <span>
+              <strong>Fixar painel</strong>
+              {#if $prefs.showHelp}
+                <small>Mantém o Janus visível sobre outras janelas.</small>
+              {/if}
+            </span>
             <input
               type="checkbox"
               checked={$prefs.pinned}
@@ -426,7 +437,12 @@
             />
           </label>
           <label class="toggle">
-            <span><strong>Recolher automaticamente</strong></span>
+            <span>
+              <strong>Recolher automaticamente</strong>
+              {#if $prefs.showHelp}
+                <small>Volta à barra compacta ao tirar o mouse. Desative para manter aberto.</small>
+              {/if}
+            </span>
             <input
               type="checkbox"
               checked={$prefs.hover}
@@ -442,9 +458,17 @@
         </div>
       </Card>
 
-      <Card title="Menus do painel">
+      <Card
+        title="Menus do painel"
+        description={$prefs.showHelp ? 'Escolha quais abas e plugins ficam visíveis no painel.' : ''}
+      >
         <label class="toggle">
-          <span><strong>Divergências</strong></span>
+          <span>
+            <strong>Divergências</strong>
+            {#if $prefs.showHelp}
+              <small>Lista e filtro das divergências do projeto.</small>
+            {/if}
+          </span>
           <input
             type="checkbox"
             checked={$prefs.showDivergences}
@@ -457,7 +481,12 @@
           />
         </label>
         <label class="toggle">
-          <span><strong>Parâmetros</strong></span>
+          <span>
+            <strong>Parâmetros</strong>
+            {#if $prefs.showHelp}
+              <small>Critérios e orientações do projeto.</small>
+            {/if}
+          </span>
           <input
             type="checkbox"
             checked={$prefs.showParameters}
@@ -469,9 +498,52 @@
             }}
           />
         </label>
-        {#if $pluginStatus.enabled}
+        <label class="toggle">
+          <span>
+            <strong>Check e Guias</strong>
+            {#if $prefs.showHelp}
+              <small>Auditoria de CSV e consulta offline de manuais.</small>
+            {/if}
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.showOficina}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.showOficina = checked;
+              });
+              if (!checked && $activePage === 'oficina') showPage('divergences');
+            }}
+          />
+        </label>
+        <label class="toggle">
+          <span>
+            <strong>Vision</strong>
+            {#if $prefs.showHelp}
+              <small>Leitura local de áreas por captura de tela.</small>
+            {/if}
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.showVision}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.showVision = checked;
+              });
+              if (!checked && $activePage === 'vision') showPage('divergences');
+            }}
+          />
+        </label>
+        {#if $pluginStatus.installed}
           <label class="toggle">
-            <span><strong>{$pluginStatus.layout?.name || 'Menu circular'}</strong></span>
+            <span>
+              <strong>{$pluginStatus.layout?.name || 'Menu circular'}</strong>
+              {#if $prefs.showHelp}
+                <small>Plugin de navegação em menu circular.</small>
+              {/if}
+            </span>
             <input
               type="checkbox"
               checked={$pluginStatus.enabled}
@@ -480,9 +552,14 @@
             />
           </label>
         {/if}
-        {#if $janusAiStatus.enabled}
+        {#if $janusAiStatus.installed}
           <label class="toggle">
-            <span><strong>JanusAI</strong></span>
+            <span>
+              <strong>JanusAI</strong>
+              {#if $prefs.showHelp}
+                <small>Central de agentes geoespaciais e ponte QGIS.</small>
+              {/if}
+            </span>
             <input
               type="checkbox"
               checked={$janusAiStatus.enabled}
@@ -491,13 +568,18 @@
             />
           </label>
         {/if}
-        {#each $activePluginPanels as panel (panel.id)}
+        {#each $installedModules as mod (mod.id)}
           <label class="toggle">
-            <span><strong>{panel.tabLabel}</strong></span>
+            <span>
+              <strong>{mod.manifest.name}</strong>
+              {#if $prefs.showHelp && mod.manifest.description}
+                <small>{mod.manifest.description}</small>
+              {/if}
+            </span>
             <input
               type="checkbox"
-              checked={true}
-              onchange={(e) => onModuleToggle(panel.id, (e.currentTarget as HTMLInputElement).checked)}
+              checked={mod.enabled}
+              onchange={(e) => onModuleToggle(mod.id, (e.currentTarget as HTMLInputElement).checked)}
             />
           </label>
         {/each}
@@ -529,56 +611,15 @@
           {/if}
         </div>
       </Card>
-    {:else if $settingsSection === 'personalization'}
-      <Card title="Personalização">
-        <label class="toggle">
-          <span><strong>Personagem animado</strong></span>
-          <input
-            type="checkbox"
-            checked={$prefs.assistant}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.assistant = checked;
-              });
-              void tauriService.setTracking(checked);
-              if (checked) reactMascot('wave', 'wave');
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span><strong>Sons</strong></span>
-          <input
-            type="checkbox"
-            checked={$prefs.sound}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.sound = checked;
-              });
-              if (checked) reactMascot('happy', 'connected');
-            }}
-          />
-        </label>
-        <label class="toggle settings-hover-help">
-          <span>
-            <strong>Mostrar ajudas</strong>
-            <small class="settings-hover-hint">Dicas de atalhos e descrições ao passar o mouse.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showHelp}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.showHelp = (e.currentTarget as HTMLInputElement).checked;
-              })}
-          />
-        </label>
-      </Card>
     {:else if $settingsSection === 'appearance'}
       <Card title="Visual">
         <label class="toggle">
-          <span><strong>Tema escuro</strong></span>
+          <span>
+            <strong>Tema escuro</strong>
+            {#if $prefs.showHelp}
+              <small>Alterna entre o tema claro suave e o tema escuro.</small>
+            {/if}
+          </span>
           <input
             id="settings-dark-toggle"
             type="checkbox"
@@ -587,7 +628,12 @@
           />
         </label>
         <label class="toggle">
-          <span><strong>Cantos arredondados</strong></span>
+          <span>
+            <strong>Cantos arredondados</strong>
+            {#if $prefs.showHelp}
+              <small>Desative para usar cantos quadrados retos.</small>
+            {/if}
+          </span>
           <input
             id="rounded-corners-toggle"
             type="checkbox"
@@ -633,10 +679,73 @@
           <FontsPanel {onSelectFont} {onRestoreFont} />
         </div>
       </Card>
+
+      <Card title="Personalização">
+        <label class="toggle">
+          <span>
+            <strong>Personagem animado</strong>
+            {#if $prefs.showHelp}
+              <small>Desligue para ocultar o Janus e centralizar o nome no cabeçalho.</small>
+            {/if}
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.assistant}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.assistant = checked;
+              });
+              void tauriService.setTracking(checked);
+              if (checked) reactMascot('wave', 'wave');
+            }}
+          />
+        </label>
+        <label class="toggle">
+          <span>
+            <strong>Sons</strong>
+            {#if $prefs.showHelp}
+              <small>Reações sonoras sintetizadas ao abrir, copiar, buscar e interagir.</small>
+            {/if}
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.sound}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.sound = checked;
+              });
+              if (checked) reactMascot('happy', 'connected');
+            }}
+          />
+        </label>
+        <label class="toggle settings-hover-help">
+          <span>
+            <strong>Mostrar ajudas</strong>
+            <small class={['settings-hover-hint', $prefs.showHelp && 'always-shown']}>
+              Exibe dicas de atalhos e descrições em todo o aplicativo.
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.showHelp}
+            onchange={(e) =>
+              updatePrefs((p) => {
+                p.showHelp = (e.currentTarget as HTMLInputElement).checked;
+              })}
+          />
+        </label>
+      </Card>
     {:else if $settingsSection === 'shortcuts'}
       <Card title="Teclado">
         <label class="toggle">
-          <span><strong>Atalhos globais</strong></span>
+          <span>
+            <strong>Atalhos globais</strong>
+            {#if $prefs.showHelp}
+              <small>{tauriService.isNative ? 'Usar mesmo em outro programa.' : 'Disponíveis no aplicativo Windows.'}</small>
+            {/if}
+          </span>
           <input
             type="checkbox"
             checked={$prefs.shortcuts}
@@ -666,6 +775,12 @@
           <option value="Alt+Shift">Alt + Shift</option>
         </select>
 
+        {#if $prefs.showHelp}
+          <p class="small">
+            1 a 9 abre as categorias 1 a 9; 0 abre a categoria 10. Clique no atalho de um grupo para personalizar.
+          </p>
+        {/if}
+
         <dl class="shortcut-reference">
           <div><dt>Painel</dt><dd>Ctrl + Shift + D</dd></div>
           <div><dt>Chat</dt><dd>Ctrl + Shift + Espaço</dd></div>
@@ -679,7 +794,12 @@
 
       <Card title="Menu de seleção">
         <label class="toggle">
-          <span><strong>Orientações nos atalhos</strong></span>
+          <span>
+            <strong>Orientações nos atalhos</strong>
+            {#if $prefs.showHelp}
+              <small>Exibe as instruções abaixo do título ao abrir uma categoria pelo teclado.</small>
+            {/if}
+          </span>
           <input
             type="checkbox"
             checked={$prefs.showPickerGuidance}
@@ -691,7 +811,10 @@
         </label>
       </Card>
     {:else if $settingsSection === 'agent'}
-      <Card title="Agente">
+      <Card
+        title="Agente"
+        description={$prefs.showHelp ? 'Opcional. Escolha o formato da API, informe o modelo e confirme para testar a conexão.' : ''}
+      >
         <label class="field-label" for="agent-provider">PROVEDOR / FORMATO</label>
         <select
           id="agent-provider"
@@ -896,7 +1019,8 @@
   }
 
   .settings-hover-help:hover .settings-hover-hint,
-  .settings-hover-help:focus-within .settings-hover-hint {
+  .settings-hover-help:focus-within .settings-hover-hint,
+  .settings-hover-help .settings-hover-hint.always-shown {
     max-height: 44px;
     opacity: 1;
     margin-top: 3px;
@@ -933,17 +1057,12 @@
     color: var(--ink-primary);
     cursor: pointer;
     text-align: left;
-    transition: border-color 0.16s ease, background 0.16s ease;
+    transition: border-color 0.2s ease, background 0.2s ease;
   }
 
   .anchor-mode-btn strong {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
-  }
-
-  .anchor-mode-btn span {
-    font-size: 10px;
-    color: var(--ink-muted);
   }
 
   .anchor-mode-btn:hover {

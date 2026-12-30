@@ -312,9 +312,31 @@ async function boot() {
   document.addEventListener('keydown', resetSleep);
   resetSleep();
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (preserving standard in-app text editing shortcuts like Ctrl+Z/Y/C/V/X/A)
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey && ['p', 's'].includes(e.key.toLowerCase())) || e.key === 'F7') {
+    const target = e.target as HTMLElement | null;
+    const isEditable = Boolean(
+      target && (target.matches('input,textarea,select,[contenteditable="true"]') || target.closest('[contenteditable="true"]'))
+    );
+    const keyLower = e.key.toLowerCase();
+
+    // Always allow standard text-editing shortcuts inside inputs/textareas (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+A/C/V/X)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'a', 'c', 'v', 'x'].includes(keyLower)) {
+      if (isEditable) {
+        if (keyLower === 'z' || keyLower === 'y') {
+          try {
+            const cmd = keyLower === 'y' || e.shiftKey ? 'redo' : 'undo';
+            // Let browser native undo run; no preventDefault so native stack works cleanly.
+            void cmd;
+          } catch {
+            /* Native editing handles it. */
+          }
+        }
+        return;
+      }
+    }
+
+    if ((e.ctrlKey && ['p', 's'].includes(keyLower)) || e.key === 'F7') {
       e.preventDefault();
       return;
     }
@@ -349,7 +371,7 @@ async function boot() {
       void closeChat();
       return;
     }
-    if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+    if (e.ctrlKey && keyLower === 'f') {
       e.preventDefault();
       if (e.shiftKey) void openSearch();
       return;
@@ -359,7 +381,7 @@ async function boot() {
       closeSearch();
       return;
     }
-    if (e.key === 'Escape' && !get(activeModal)) {
+    if (e.key === 'Escape' && !get(activeModal) && !isEditable && get(onboardingStage) === 'done') {
       void setCompact(!get(compact));
     }
   });

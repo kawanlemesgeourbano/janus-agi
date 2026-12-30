@@ -79,3 +79,50 @@ export function parseDivergencePages(pages) {
   }
   flush();return items.slice(0,500);
 }
+
+const BR_UFS='AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO';
+const LOWER_WORDS=new Set(['da','das','de','do','dos','e']);
+
+function titleCaseCity(raw) {
+  return raw
+    .trim()
+    .replace(/\s+/g,' ')
+    .split(' ')
+    .map((word,idx)=>{
+      const lower=word.toLocaleLowerCase('pt-BR');
+      if(idx>0 && LOWER_WORDS.has(lower))return lower;
+      return lower.charAt(0).toLocaleUpperCase('pt-BR')+lower.slice(1);
+    })
+    .join(' ');
+}
+
+export function detectCityName(pages, filename='') {
+  const head=pages.slice(0,2).join('\n');
+  const cityUfRe=new RegExp(`(?:^|[\\s:–—-])([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'´\`\\s]{2,55}?)\\s*[-–—/]\\s*(${BR_UFS})(?=$|[\\s.,;:)\\]])`,'gm');
+  const stripPrefix=s=>s
+    .replace(/^(?:prefeitura(?:\s+municipal)?|munic[ií]pio|cidade|projeto|contrato|manual|diverg[eê]ncias?|par[aâ]metros?|base|cadastro|recadastramento|ctm|bci)\s+(?:de|da|do|das|dos|em)?\s*/gi,'')
+    .replace(/^(?:de|da|do|das|dos)\s+/i,'')
+    .trim();
+
+  for(const line of head.split('\n').slice(0,45)) {
+    const clean=line.trim().replace(/\s+/g,' ');
+    if(!clean || clean.length>120)continue;
+    let m;
+    cityUfRe.lastIndex=0;
+    while((m=cityUfRe.exec(clean))!==null) {
+      let candidate=stripPrefix(m[1]);
+      candidate=stripPrefix(candidate);
+      if(candidate.length>=3 && candidate.length<=50 && !/\d/.test(candidate)) {
+        return `${titleCaseCity(candidate)} - ${m[2].toUpperCase()}`;
+      }
+    }
+  }
+
+  const fileClean=String(filename||'').replace(/\.pdf$/i,'').replace(/[_]+/g,' ').trim();
+  const fileMatch=fileClean.match(new RegExp(`([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\\s]{2,50}?)\\s*[-–—/]\\s*(${BR_UFS})\\b`,'i'));
+  if(fileMatch) {
+    const candidate=stripPrefix(stripPrefix(fileMatch[1]));
+    if(candidate.length>=3)return `${titleCaseCity(candidate)} - ${fileMatch[2].toUpperCase()}`;
+  }
+  return '';
+}

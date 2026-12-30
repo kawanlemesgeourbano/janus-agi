@@ -16,7 +16,7 @@
 @keyframes janus-fade-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -27,20 +27,20 @@
 @keyframes janus-pop {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.95) translateY(6px);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: scale(1) translateY(0);
   }
 }
 
 .animate-fade-up {
-  animation: janus-fade-up 0.18s ease-out both;
+  animation: janus-fade-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-pop {
-  animation: janus-pop 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: janus-pop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .pin-icon svg {
