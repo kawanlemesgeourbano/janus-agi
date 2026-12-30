@@ -241,5 +241,31 @@ export const supabaseService = {
       cb(mapUser(session?.user));
     });
     return () => data.subscription.unsubscribe();
+  },
+
+  /**
+   * Resolves a user's sector from Supabase (`user_sectors` table) by display name.
+   * Falls back automatically to `'producao'` when not registered or offline.
+   */
+  async lookupSectorByName(
+    name: string
+  ): Promise<'producao' | 'controle-qualidade' | 'atendimento-externo' | 'gerencia'> {
+    const clean = name.trim();
+    if (!supabase || !clean) return 'producao';
+    const valid = new Set(['producao', 'controle-qualidade', 'atendimento-externo', 'gerencia']);
+    try {
+      const { data, error } = await supabase
+        .from('user_sectors')
+        .select('sector')
+        .ilike('display_name', clean)
+        .limit(1)
+        .maybeSingle();
+      if (!error && data && typeof data.sector === 'string' && valid.has(data.sector)) {
+        return data.sector as 'producao' | 'controle-qualidade' | 'atendimento-externo' | 'gerencia';
+      }
+    } catch {
+      /* Fallback to Produção when offline or table is not yet populated. */
+    }
+    return 'producao';
   }
 };

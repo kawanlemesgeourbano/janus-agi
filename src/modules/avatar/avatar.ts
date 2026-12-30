@@ -78,9 +78,9 @@ export class BotEngine {
   return this.activity;
  }
 
- greet() {
+ greet(duration = 2.4) {
   this.triggerEmote('wave');
-  this.reaction = 2.4;
+  this.reaction = Math.max(1.2, duration);
  }
 
  slap() {

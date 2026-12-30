@@ -9,11 +9,11 @@
   import { tauriService } from '../../services/tauri';
   import {
     FONT_PRESETS,
-    SELF_SELECTABLE_SECTORS,
+    SECTORS,
     type FontPreset,
-    type SectorId,
     type SettingsSection
   } from '../../app/config';
+  import { activePluginPanels } from '../plugins/registry';
   import {
     activeModal,
     activePage,
@@ -22,16 +22,18 @@
     authUser,
     configureAppShortcuts,
     connectedAgent,
+    janusAiStatus,
     notify,
     openLoginScreen,
-    openPreferencesOnboarding,
+    pluginStatus,
     prefs,
+    prefsSaved,
     radialShown,
     reactMascot,
+    resetAllPreferences,
     savePrefs,
     setCornerMode,
     setFontPreset,
-    setSector,
     setTheme,
     settingsSection,
     shortcutError,
@@ -59,13 +61,19 @@
     onToggleAutoUpdate,
     onApplyUpdate,
     onSelectFont,
-    onRestoreFont
+    onRestoreFont,
+    onPluginOperate,
+    onJanusAiOperate,
+    onModuleToggle
   }: {
     onCheckUpdate: () => void;
     onToggleAutoUpdate: (enabled: boolean) => void;
     onApplyUpdate: () => void;
     onSelectFont: (role: FontRole, file: File) => void;
     onRestoreFont: (role: FontRole) => void;
+    onPluginOperate: (action: 'install' | 'toggle' | 'remove', enabled?: boolean) => void;
+    onJanusAiOperate: (action: 'install' | 'toggle' | 'remove', enabled?: boolean) => void;
+    onModuleToggle: (id: string, enabled: boolean) => void;
   } = $props();
 
   let agentProvider = $state('gemini');
@@ -97,12 +105,19 @@
   let agentModel = $state('gemini-flash-latest');
   let agentTemperature = $state('0.2');
   let agentMaxTokens = $state('2048');
+  let confirmReset = $state(false);
 
   let open = $derived($activeModal === 'settings');
-  let isAdminGerencia = $derived($authUser?.adminSector === 'gerencia');
+  let currentSectorLabel = $derived(
+    SECTORS.find((s) => s.id === ($authUser?.adminSector || $prefs.sector || 'producao'))?.label ?? 'Produção'
+  );
+  let accountDisplayName = $derived(
+    ($prefs.name || $authUser?.displayName || $systemName || 'Usuário local').trim()
+  );
 
   $effect(() => {
     if (open) {
+      confirmReset = false;
       const cfg = $connectedAgent ?? {
         provider: 'gemini',
         baseUrl: PROVIDER_DEFAULTS.gemini,
@@ -131,12 +146,13 @@
   }
 
   function closeModal() {
+    confirmReset = false;
     activeModal.set(null);
     if ($radialShown) void showRadial(false);
   }
 
   function handleSectionKeydown(e: KeyboardEvent, current: SettingsSection) {
-    const visible: SettingsSection[] = ['general', 'appearance', 'window', 'shortcuts', 'agent'];
+    const visible: SettingsSection[] = ['general', 'personalization', 'appearance', 'window', 'shortcuts', 'agent'];
     const idx = visible.indexOf(current);
     let next = idx;
     if (e.key === 'ArrowRight') next = (idx + 1) % visible.length;
@@ -238,7 +254,6 @@
   {open}
   id="preferences"
   title="Configurações"
-  subtitle="As preferências são salvas automaticamente."
   closeLabel="Fechar configurações"
   maxWidth="480px"
   onclose={closeModal}
@@ -247,6 +262,7 @@
     <div class="settings-nav" role="tablist" aria-label="Grupos de configurações" style="padding:10px 0 0;border:0;">
       {#each [
         ['general', 'Geral'],
+        ['personalization', 'Personalização'],
         ['appearance', 'Aparência'],
         ['window', 'Janela'],
         ['shortcuts', 'Atalhos'],
@@ -269,21 +285,41 @@
 
   <div style="display:flex;flex-direction:column;gap:10px;">
     {#if $settingsSection === 'general'}
-      <Card title="Conta e acesso">
-        <p class="small" style="margin:0 0 8px;">
-          {#if $authUser}
-            Conectado via Supabase: <strong>{$authUser.email}</strong>
-          {:else}
-            Usando <strong>conta local</strong> neste computador.
-          {/if}
-        </p>
+      <Card title="Conta">
+        <div class="account-summary">
+          <div class="account-identity">
+            <strong>{accountDisplayName}</strong>
+            {#if $authUser}
+              <span>{$authUser.email}</span>
+            {:else}
+              <span>Conta local</span>
+            {/if}
+          </div>
+          <span class={['prefs-status-pill', $prefsSaved ? 'saved' : 'saving']} role="status">
+            {$prefsSaved ? 'Preferências salvas' : 'Salvando…'}
+          </span>
+        </div>
+
         <div class="position-buttons">
           {#if $authUser}
             <Button variant="secondary" onclick={() => void signOutAccount()}>Sair da conta</Button>
           {:else}
-            <Button variant="secondary" onclick={openLoginScreen}>Fazer login (Supabase)</Button>
+            <Button variant="secondary" onclick={openLoginScreen}>Fazer login</Button>
           {/if}
-          <Button variant="secondary" onclick={openPreferencesOnboarding}>Preferências iniciais</Button>
+          {#if confirmReset}
+            <Button
+              variant="primary"
+              onclick={() => {
+                confirmReset = false;
+                void resetAllPreferences();
+              }}
+            >
+              Confirmar reset
+            </Button>
+            <Button variant="ghost" onclick={() => (confirmReset = false)}>Cancelar</Button>
+          {:else}
+            <Button variant="ghost" onclick={() => (confirmReset = true)}>Apagar preferências</Button>
+          {/if}
         </div>
       </Card>
 
@@ -292,46 +328,23 @@
         <input
           id="user-name"
           maxlength="100"
-          placeholder="Usar nome do Windows"
+          placeholder={$systemName || 'Seu nome'}
           value={$prefs.name}
           oninput={(e) =>
             updatePrefs((p) => {
               p.name = (e.currentTarget as HTMLInputElement).value;
             })}
         />
-        <p class="small">
-          {$systemName
-            ? `Nome do Windows: ${$systemName}`
-            : 'O Windows não informou um nome de exibição. Você pode preencher acima.'}
-        </p>
 
-        <label class="field-label" style="margin-top:10px;" for="settings-sector">SETOR DE ATUAÇÃO</label>
-        {#if isAdminGerencia}
-          <div class="admin-sector-badge" role="status">
-            <strong>Gerência</strong>
-            <span>Atribuído pelo administrador via Supabase</span>
-          </div>
-        {:else}
-          <select
-            id="settings-sector"
-            aria-label="Setor de atuação"
-            value={$prefs.sector === 'gerencia' ? '' : $prefs.sector}
-            onchange={(e) => setSector((e.currentTarget as HTMLSelectElement).value as SectorId)}
-          >
-            <option value="">Não definido</option>
-            {#each SELF_SELECTABLE_SECTORS as sector (sector.id)}
-              <option value={sector.id}>{sector.label}</option>
-            {/each}
-          </select>
-        {/if}
+        <div class="sector-readonly-row" role="status">
+          <span class="field-label" style="margin:0;">SETOR</span>
+          <strong class="sector-readonly-value">{currentSectorLabel}</strong>
+        </div>
       </Card>
 
-      <Card title="Menus do painel" description="Escolha o que aparece no Janus. Os atalhos continuam disponíveis.">
+      <Card title="Menus do painel">
         <label class="toggle">
-          <span>
-            <strong>Mostrar divergências</strong>
-            <small>Lista e filtro das divergências do projeto.</small>
-          </span>
+          <span><strong>Divergências</strong></span>
           <input
             type="checkbox"
             checked={$prefs.showDivergences}
@@ -344,10 +357,7 @@
           />
         </label>
         <label class="toggle">
-          <span>
-            <strong>Mostrar parâmetros</strong>
-            <small>Critérios e orientações do projeto.</small>
-          </span>
+          <span><strong>Parâmetros</strong></span>
           <input
             type="checkbox"
             checked={$prefs.showParameters}
@@ -359,61 +369,38 @@
             }}
           />
         </label>
-      </Card>
-
-      <Card title="Personagem e sons">
-        <label class="toggle">
-          <span>
-            <strong>Personagem animado</strong>
-            <small>Desligue para remover o Janus e centralizar o nome no cabeçalho.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.assistant}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.assistant = checked;
-              });
-              void tauriService.setTracking(checked);
-              if (checked) reactMascot('wave', 'wave');
-            }}
-          />
-        </label>
-        <label class="toggle">
-          <span>
-            <strong>Sons do Janus</strong>
-            <small>Reações sonoras sintetizadas ao abrir, copiar, buscar e interagir.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.sound}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              updatePrefs((p) => {
-                p.sound = checked;
-              });
-              if (checked) reactMascot('happy', 'connected');
-            }}
-          />
-        </label>
-      </Card>
-
-      <Card title="Ajudas do programa">
-        <label class="toggle">
-          <span>
-            <strong>Mostrar ajudas</strong>
-            <small>Exibir dicas de atalhos e descrições ao passar o mouse.</small>
-          </span>
-          <input
-            type="checkbox"
-            checked={$prefs.showHelp}
-            onchange={(e) =>
-              updatePrefs((p) => {
-                p.showHelp = (e.currentTarget as HTMLInputElement).checked;
-              })}
-          />
-        </label>
+        {#if $pluginStatus.enabled}
+          <label class="toggle">
+            <span><strong>{$pluginStatus.layout?.name || 'Menu circular'}</strong></span>
+            <input
+              type="checkbox"
+              checked={$pluginStatus.enabled}
+              disabled={$pluginStatus.busy}
+              onchange={(e) => onPluginOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
+        {/if}
+        {#if $janusAiStatus.enabled}
+          <label class="toggle">
+            <span><strong>JanusAI</strong></span>
+            <input
+              type="checkbox"
+              checked={$janusAiStatus.enabled}
+              disabled={$janusAiStatus.busy}
+              onchange={(e) => onJanusAiOperate('toggle', (e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
+        {/if}
+        {#each $activePluginPanels as panel (panel.id)}
+          <label class="toggle">
+            <span><strong>{panel.tabLabel}</strong></span>
+            <input
+              type="checkbox"
+              checked={true}
+              onchange={(e) => onModuleToggle(panel.id, (e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
+        {/each}
       </Card>
 
       <Card title="Atualizações">
@@ -441,6 +428,52 @@
             </Button>
           {/if}
         </div>
+      </Card>
+    {:else if $settingsSection === 'personalization'}
+      <Card title="Personalização">
+        <label class="toggle">
+          <span><strong>Personagem animado</strong></span>
+          <input
+            type="checkbox"
+            checked={$prefs.assistant}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.assistant = checked;
+              });
+              void tauriService.setTracking(checked);
+              if (checked) reactMascot('wave', 'wave');
+            }}
+          />
+        </label>
+        <label class="toggle">
+          <span><strong>Sons</strong></span>
+          <input
+            type="checkbox"
+            checked={$prefs.sound}
+            onchange={(e) => {
+              const checked = (e.currentTarget as HTMLInputElement).checked;
+              updatePrefs((p) => {
+                p.sound = checked;
+              });
+              if (checked) reactMascot('happy', 'connected');
+            }}
+          />
+        </label>
+        <label class="toggle settings-hover-help">
+          <span>
+            <strong>Mostrar ajudas</strong>
+            <small class="settings-hover-hint">Dicas de atalhos e descrições ao passar o mouse.</small>
+          </span>
+          <input
+            type="checkbox"
+            checked={$prefs.showHelp}
+            onchange={(e) =>
+              updatePrefs((p) => {
+                p.showHelp = (e.currentTarget as HTMLInputElement).checked;
+              })}
+          />
+        </label>
       </Card>
     {:else if $settingsSection === 'appearance'}
       <Card title="Tema e formato">
@@ -847,24 +880,85 @@
 </Modal>
 
 <style>
-  .admin-sector-badge {
+  .account-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+
+  .account-identity {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 9px 11px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-accent);
-    background: var(--accent-soft);
+    min-width: 0;
   }
 
-  .admin-sector-badge strong {
-    font-size: 12px;
+  .account-identity strong {
+    font-size: 12.5px;
+    color: var(--ink-primary);
+  }
+
+  .account-identity span {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .prefs-status-pill {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+
+  .prefs-status-pill.saved {
+    background: rgba(60, 110, 89, 0.14);
+    color: var(--success);
+  }
+
+  .prefs-status-pill.saving {
+    background: var(--accent-soft);
     color: var(--accent);
   }
 
-  .admin-sector-badge span {
-    font-size: 10.5px;
-    color: var(--ink-muted);
+  .sector-readonly-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 11px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .sector-readonly-value {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+  }
+
+  .settings-hover-help .settings-hover-hint {
+    display: block;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    margin-top: 0;
+    transition: max-height 0.24s ease, opacity 0.2s ease, margin-top 0.2s ease;
+  }
+
+  .settings-hover-help:hover .settings-hover-hint,
+  .settings-hover-help:focus-within .settings-hover-hint {
+    max-height: 44px;
+    opacity: 1;
+    margin-top: 3px;
   }
 
   .anchor-mode-grid {

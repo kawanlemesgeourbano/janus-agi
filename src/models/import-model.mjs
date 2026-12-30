@@ -3,7 +3,36 @@ import { normalize } from './model.mjs';
 export function greeting(name, hour) {
   const firstTwo=String(name||'').trim().split(/\s+/).filter(Boolean).slice(0,2).join(' ');
   const salutation=hour>=5&&hour<12?'Bom dia':hour>=12&&hour<18?'Boa tarde':hour>=18&&hour<24?'Boa noite':'Olá';
-  return {title:`${salutation}${firstTwo?', '+firstTwo:''}!`,message:hour>=5&&hour<9?'Trabalhando cedo hoje? Vamos começar com calma.':hour>=9&&hour<12?'Tudo à mão para uma boa manhã.':hour>=12&&hour<18?'Como está a tarde? Seu próximo texto está aqui.':hour>=18?'Boa noite. Vamos seguir com tranquilidade.':'Ainda por aqui? Lembre de fazer uma pausa.'};
+  const pools={
+    early:[
+      'Começando cedo? Já deixei tudo pronto para você.',
+      'Manhã cedo e tranquila para produzir com foco.',
+      'Acordou cedo? Seus atalhos já estão à mão.'
+    ],
+    morning:[
+      'Ótima manhã! O que vamos conferir hoje?',
+      'Tudo organizado por aqui para agilizar seu dia.',
+      'Bom ritmo! Seus projetos estão prontos para uso.'
+    ],
+    afternoon:[
+      'Boa tarde produtiva! Conte comigo nos seus atalhos.',
+      'Seguimos firmes. Tudo certo para a próxima etapa?',
+      'Tarde leve: suas divergências estão a um clique.'
+    ],
+    evening:[
+      'Boa noite! Vamos finalizar o dia com tranquilidade.',
+      'Reta final por aí? Estou aqui para ajudar.',
+      'Noite serena. Seus recursos seguem prontos por aqui.'
+    ],
+    late:[
+      'Ainda na ativa? Lembre de fazer uma pausa.',
+      'Turno silencioso por aqui. Faça uma pausa breve.',
+      'Madrugada produtiva! Lembre da pausa e descanse bem.'
+    ]
+  };
+  const bucket=hour>=5&&hour<9?pools.early:hour>=9&&hour<12?pools.morning:hour>=12&&hour<18?pools.afternoon:hour>=18?pools.evening:pools.late;
+  const pick=bucket[Math.abs(hour+firstTwo.length)%bucket.length];
+  return {title:`${salutation}${firstTwo?', '+firstTwo:''}!`,message:pick};
 }
 export function defaultShortcut(index,prefix='Control+Shift') {
   const extended='Control+Shift+Alt';

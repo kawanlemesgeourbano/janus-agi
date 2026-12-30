@@ -200,6 +200,9 @@
     {onApplyUpdate}
     {onSelectFont}
     {onRestoreFont}
+    {onPluginOperate}
+    {onJanusAiOperate}
+    {onModuleToggle}
   />
   <ProjectEditorModal />
   <CategoryPickerModal />

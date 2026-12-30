@@ -247,15 +247,21 @@ export function notify(message: string, error = false) {
 }
 
 // Serialized persistence chain
+export const prefsSaved = writable<boolean>(true);
 let saveChain = Promise.resolve();
 export function savePrefs(): Promise<void> {
   const snapshot = structuredClone(get(prefs));
+  prefsSaved.set(false);
   saveChain = saveChain
     .then(async () => {
       if (tauriService.isNative) await tauriService.saveSettings(snapshot);
       else localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify(snapshot));
+      prefsSaved.set(true);
     })
-    .catch(() => notify('Não foi possível salvar as preferências nesta pasta.', true));
+    .catch(() => {
+      prefsSaved.set(false);
+      notify('Não foi possível salvar as preferências nesta pasta.', true);
+    });
   return saveChain;
 }
 
@@ -375,6 +381,26 @@ export async function signOutAccount() {
   onboardingStage.set('welcome');
   reactMascot('wave', 'navigate');
   notify('Você saiu da conta.');
+}
+
+export async function resetAllPreferences() {
+  await supabaseService.signOut().catch(() => {});
+  authUser.set(null);
+  const fresh = structuredClone(DEFAULT_PREFS);
+  prefs.set(fresh);
+  collapsedGroups.set({});
+  query.set('');
+  categoryFilter.set('');
+  activeModal.set(null);
+  if (tauriService.isNative) {
+    await tauriService.setAlwaysOnTop(fresh.pinned).catch(() => {});
+    await tauriService.setTracking(fresh.assistant).catch(() => {});
+  }
+  await savePrefs();
+  onboardingStage.set('welcome');
+  botEngine.greet(4.8);
+  Sound.play('wave');
+  notify('Preferências apagadas. Recomeçando do zero.');
 }
 
 // Divergence group expand/collapse controls

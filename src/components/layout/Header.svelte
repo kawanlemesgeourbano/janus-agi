@@ -129,23 +129,24 @@
     onmouseenter={enterRadialHover}
     onmouseleave={leaveRadialHover}
   >
-    <Button
-      id="pin"
-      variant="icon"
-      class="win-ctrl win-pin"
-      selected={$prefs.pinned}
-      aria-pressed={$prefs.pinned}
-      aria-label={$prefs.pinned ? 'Desafixar janela do topo' : 'Fixar janela sobre outras'}
-      title={$prefs.showHelp ? ($prefs.pinned ? 'Fixado no topo · clique para soltar' : 'Fixar sobre outras janelas') : undefined}
-      onclick={() => void togglePin()}
-    >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill={$prefs.pinned ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="m9 3 6 0-1 6 4 4v2H6v-2l4-4-1-6Z" />
-        <path d="M12 15v6" fill="none" />
-      </svg>
-    </Button>
-
-    <span class="chrome-divider" aria-hidden="true"></span>
+    <div class="pin-drawer">
+      <Button
+        id="pin"
+        variant="icon"
+        class="win-ctrl win-pin"
+        selected={$prefs.pinned}
+        aria-pressed={$prefs.pinned}
+        aria-label={$prefs.pinned ? 'Desafixar janela do topo' : 'Fixar janela sobre outras'}
+        title={$prefs.showHelp ? ($prefs.pinned ? 'Fixado no topo · clique para soltar' : 'Fixar sobre outras janelas') : undefined}
+        onclick={() => void togglePin()}
+      >
+        <svg viewBox="0 0 24 24" width="14" height="14" fill={$prefs.pinned ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m9 3 6 0-1 6 4 4v2H6v-2l4-4-1-6Z" />
+          <path d="M12 15v6" fill="none" />
+        </svg>
+      </Button>
+      <span class="chrome-divider" aria-hidden="true"></span>
+    </div>
 
     <div class="os-window-controls">
       {#if $compact && !$chatOpen}

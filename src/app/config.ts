@@ -16,13 +16,13 @@ export const FONT_PRESETS: { id: FontPreset; label: string; detail: string; fami
   {
     id: 'jetbrains',
     label: 'JetBrains Mono',
-    detail: 'Fonte técnica monoespaçada (padrão atual).',
+    detail: 'Fonte técnica e monoespaçada',
     family: "'JetBrains Mono', 'Segoe UI', system-ui, monospace"
   },
   {
     id: 'classic',
     label: 'Clássica (Segoe UI)',
-    detail: 'Fonte original limpa do sistema.',
+    detail: 'Fonte elegante e tradicional',
     family: "'Segoe UI', system-ui, sans-serif"
   }
 ];
@@ -43,7 +43,7 @@ export type PositionPoint = { x: number; y: number };
 export type PositionSlots = [PositionPoint | null, PositionPoint | null, PositionPoint | null];
 
 export type PageId = 'vision' | 'oficina' | 'divergences' | 'parameters' | 'plugins' | `module:${string}`;
-export type SettingsSection = 'general' | 'appearance' | 'window' | 'shortcuts' | 'agent';
+export type SettingsSection = 'general' | 'personalization' | 'appearance' | 'window' | 'shortcuts' | 'agent';
 export type ActiveModal =
   | null
   | 'settings'

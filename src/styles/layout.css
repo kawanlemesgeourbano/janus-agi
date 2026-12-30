@@ -101,15 +101,16 @@
   height: auto;
   max-height: 60px;
   object-fit: contain;
-  opacity: var(--opacity);
   cursor: pointer;
-  transition: filter 0.22s ease;
+  transition: filter 0.25s ease, transform 0.2s ease;
+}
+
+.brand canvas:hover {
+  transform: scale(1.02);
 }
 
 [data-theme='dark'] .brand canvas {
-  filter: brightness(1.42) contrast(1.08) saturate(1.18)
-    drop-shadow(0 0 1px rgba(215, 236, 255, 0.65))
-    drop-shadow(0 2px 10px rgba(105, 166, 207, 0.36));
+  filter: invert(1) hue-rotate(180deg) brightness(1.16) contrast(1.06);
 }
 
 /* When mascot is hidden, brand remains dead-center with comfortable prominence */
@@ -124,13 +125,46 @@
   align-self: start;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   padding: 2px;
   border-radius: var(--radius-sm);
   background: var(--surface-chrome);
   border: 1px solid var(--border-control);
   box-shadow: 0 1px 3px rgba(10, 22, 32, 0.08);
   z-index: 2;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.window-actions:hover,
+.window-actions:focus-within {
+  border-color: var(--border-accent);
+  box-shadow: 0 3px 10px rgba(10, 22, 32, 0.14);
+}
+
+.pin-drawer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 0;
+  opacity: 0;
+  margin-right: 0;
+  overflow: hidden;
+  transform: translateX(10px) scale(0.84);
+  pointer-events: none;
+  transition:
+    max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    margin-right 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.window-actions:hover .pin-drawer,
+.window-actions:focus-within .pin-drawer {
+  max-width: 36px;
+  opacity: 1;
+  margin-right: 4px;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
 }
 
 .chrome-divider {
@@ -1041,15 +1075,17 @@ footer.app-footer {
   height: 33px;
   object-fit: contain;
   justify-self: center;
-  filter: url(#janus-white-key);
-  opacity: var(--opacity);
+  mix-blend-mode: multiply;
+  opacity: 0.92;
   user-select: none;
   pointer-events: none;
-  transition: filter 0.22s ease;
+  transition: filter 0.25s ease, opacity 0.25s ease;
 }
 
 [data-theme='dark'] .gi-logo {
-  filter: url(#janus-white-key-dark) drop-shadow(0 0 5px rgba(130, 196, 240, 0.34));
+  mix-blend-mode: screen;
+  filter: invert(1) hue-rotate(180deg) brightness(1.12) contrast(1.08);
+  opacity: 0.92;
 }
 
 .release-button {

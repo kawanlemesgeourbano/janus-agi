@@ -6,7 +6,7 @@
   import {
     APP_VERSION,
     FONT_PRESETS,
-    SELF_SELECTABLE_SECTORS,
+    SECTORS,
     type FontPreset,
     type SectorId
   } from '../../app/config';
@@ -14,6 +14,7 @@
   import { tauriService } from '../../services/tauri';
   import {
     authUser,
+    botEngine,
     completeOnboardingPreferences,
     completeSupabaseAuth,
     onboardingStage,
@@ -27,13 +28,13 @@
     systemName,
     updatePrefs
   } from '../../app/state';
-  import { dockWindow, savePositionSlot, usePositionSlot } from '../../app/navigation';
   import { Sound } from '../avatar/sound';
 
   type AuthView = 'choice' | 'login' | 'signup' | 'confirm' | 'reset';
+  type IntroPhase = 'portal' | 'wave' | 'logo' | 'ready';
 
   let logoCanvas: HTMLCanvasElement | undefined = $state();
-  let introPhase = $state<'splash' | 'ready'>('splash');
+  let introPhase = $state<IntroPhase>('portal');
   let view = $state<AuthView>('choice');
 
   let email = $state('');
@@ -49,32 +50,53 @@
   let infoMsg = $state('');
   let canConfirmNow = $state(false);
   let resendCooldown = $state(0);
-  let selectedSector = $state<SectorId>('producao');
+  let resolvedSector = $state<SectorId>('producao');
+  let resolvingSector = $state(false);
 
-  let splashTimer = 0;
+  let introTimers: number[] = [];
   let cooldownInterval = 0;
+  let sectorLookupTimer = 0;
+  let sectorLookupSeq = 0;
 
-  let isAdminGerencia = $derived($authUser?.adminSector === 'gerencia');
+  let resolvedSectorLabel = $derived(
+    SECTORS.find((s) => s.id === resolvedSector)?.label ?? 'Produção'
+  );
 
   let passwordsTyped = $derived(password.length > 0 && confirmPassword.length > 0);
   let passwordsMatch = $derived(password.length >= 6 && password === confirmPassword);
   let passwordMismatch = $derived(confirmPassword.length > 0 && password !== confirmPassword);
 
+  function clearIntroTimers() {
+    for (const id of introTimers) window.clearTimeout(id);
+    introTimers = [];
+  }
+
   function startSplash() {
-    window.clearTimeout(splashTimer);
+    clearIntroTimers();
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       introPhase = 'ready';
+      botEngine.greet(4.6);
       return;
     }
-    introPhase = 'splash';
-    splashTimer = window.setTimeout(() => {
-      introPhase = 'ready';
-    }, 1350);
+    introPhase = 'portal';
+    introTimers.push(
+      window.setTimeout(() => {
+        introPhase = 'wave';
+        botEngine.greet(4.8);
+        Sound.play('wave');
+      }, 340),
+      window.setTimeout(() => {
+        introPhase = 'logo';
+      }, 1150),
+      window.setTimeout(() => {
+        introPhase = 'ready';
+      }, 2150)
+    );
   }
 
   function skipSplash() {
-    if (introPhase === 'splash') {
-      window.clearTimeout(splashTimer);
+    if (introPhase !== 'ready') {
+      clearIntroTimers();
       introPhase = 'ready';
     }
   }
@@ -92,6 +114,36 @@
     }, 1000);
   }
 
+  function scheduleSectorLookup(rawName: string) {
+    window.clearTimeout(sectorLookupTimer);
+    const admin = $authUser?.adminSector;
+    if (
+      admin === 'gerencia' ||
+      admin === 'producao' ||
+      admin === 'controle-qualidade' ||
+      admin === 'atendimento-externo'
+    ) {
+      resolvedSector = admin;
+      resolvingSector = false;
+      return;
+    }
+    const clean = rawName.trim();
+    if (!clean) {
+      resolvedSector = 'producao';
+      resolvingSector = false;
+      return;
+    }
+    const seq = ++sectorLookupSeq;
+    resolvingSector = true;
+    sectorLookupTimer = window.setTimeout(async () => {
+      const found = await supabaseService.lookupSectorByName(clean);
+      if (seq === sectorLookupSeq) {
+        resolvedSector = found;
+        resolvingSector = false;
+      }
+    }, 260);
+  }
+
   $effect(() => {
     if ($onboardingStage === 'welcome') {
       errorMsg = '';
@@ -101,13 +153,13 @@
         void setupLogo(logoCanvas).catch(() => {});
       }
     } else if ($onboardingStage === 'preferences') {
-      if ($authUser?.adminSector === 'gerencia') {
-        selectedSector = 'gerencia';
-      } else {
-        const cur = $prefs.sector;
-        selectedSector =
-          cur && cur !== 'gerencia' ? cur : 'producao';
+      const defaultName = ($prefs.name || $authUser?.displayName || $systemName || '').trim();
+      if (!$prefs.name && defaultName) {
+        updatePrefs((p) => {
+          p.name = defaultName.slice(0, 100);
+        });
       }
+      scheduleSectorLookup(defaultName);
     }
   });
 
@@ -119,8 +171,9 @@
   });
 
   onDestroy(() => {
-    window.clearTimeout(splashTimer);
+    clearIntroTimers();
     window.clearInterval(cooldownInterval);
+    window.clearTimeout(sectorLookupTimer);
   });
 
   function switchAuthView(next: AuthView) {
@@ -280,17 +333,15 @@
     }
   }
 
-  async function handleAnchorChange(value: string) {
+  function handleNameInput(value: string) {
     updatePrefs((p) => {
-      p.anchor = value;
+      p.name = value;
     });
-    if (tauriService.isNative && value !== 'custom') {
-      await dockWindow(true).catch(() => {});
-    }
+    scheduleSectorLookup(value);
   }
 
   function finishPreferences() {
-    completeOnboardingPreferences(isAdminGerencia ? 'gerencia' : selectedSector);
+    completeOnboardingPreferences(resolvedSector || 'producao');
   }
 
   function returnToApp() {
@@ -300,35 +351,46 @@
 </script>
 
 {#if $onboardingStage !== 'done'}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
   <section
     id="onboarding-screen"
-    class={['onboarding-screen', $onboardingStage === 'welcome' && introPhase === 'splash' && 'is-splash']}
-    aria-label={$onboardingStage === 'welcome' ? 'Tela de abertura do Janus' : 'Seleção de preferências iniciais'}
+    class={[
+      'onboarding-screen',
+      $onboardingStage === 'welcome' && introPhase !== 'ready' && 'is-splash',
+      $onboardingStage === 'welcome' && `phase-${introPhase}`
+    ]}
+    aria-label={$onboardingStage === 'welcome' ? 'Tela de abertura do Janus' : 'Customização inicial do Janus'}
     onclick={skipSplash}
   >
     {#if $onboardingStage === 'welcome'}
+      <div class="portal-aura" aria-hidden="true"></div>
       <div class="onboarding-card">
-        <div class={['onboarding-hero', introPhase === 'splash' ? 'hero-splash' : 'hero-settled']}>
-          <div class="onboarding-mascot-wrap">
+        <div class={['onboarding-hero', introPhase !== 'ready' ? 'hero-splash' : 'hero-settled']}>
+          <div class={['onboarding-mascot-wrap', introPhase !== 'portal' && 'emerged']}>
+            <div class="mascot-halo" aria-hidden="true"></div>
             <MascotCanvas />
           </div>
-          <div class="onboarding-logo-wrap" title="Clique para reproduzir a animação">
+          <div
+            class={['onboarding-logo-wrap', (introPhase === 'logo' || introPhase === 'ready') && 'shown']}
+            title="Clique para reproduzir a animação"
+          >
             <canvas
               bind:this={logoCanvas}
               id="welcome-logo"
-              role="img"
               aria-label="Janus animado"
-              onclick={() => reactMascot('wave', 'greet')}
+              onclick={() => {
+                botEngine.greet(3.6);
+                Sound.play('wave');
+              }}
             ></canvas>
           </div>
-          <p class="onboarding-tagline">Assistente corporativo · GI Geotecnologia</p>
+          <p class={['onboarding-tagline', introPhase === 'ready' && 'shown']}>GI Geotecnologia</p>
         </div>
 
         <div class={['onboarding-reveal', introPhase === 'ready' && 'visible']}>
           {#if view === 'choice'}
             <div class="onboarding-choices">
-              <p class="choice-heading">Como você deseja acessar o Janus?</p>
+              <p class="choice-heading">Como deseja acessar?</p>
 
               <button
                 id="choose-supabase-login"
@@ -339,14 +401,14 @@
                   reactMascot('curious');
                 }}
               >
+                <span class="choice-sweep" aria-hidden="true"></span>
                 <span class="choice-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
                   </svg>
                 </span>
                 <span class="choice-copy">
-                  <strong>Conta online</strong>
-                  <small>Entre com e-mail e senha (ou crie/recupere sua conta).</small>
+                  <strong>Fazer Login</strong>
                 </span>
                 <span class="choice-arrow" aria-hidden="true">→</span>
               </button>
@@ -357,6 +419,7 @@
                 class="choice-card"
                 onclick={chooseLocal}
               >
+                <span class="choice-sweep" aria-hidden="true"></span>
                 <span class="choice-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -364,8 +427,7 @@
                   </svg>
                 </span>
                 <span class="choice-copy">
-                  <strong>Conta local</strong>
-                  <small>Acesso imediato neste computador, sem precisar de login.</small>
+                  <strong>Conta Local</strong>
                 </span>
                 <span class="choice-arrow" aria-hidden="true">→</span>
               </button>
@@ -393,12 +455,12 @@
                   </small>
                 </div>
               {:else}
-                <div class="auth-mode-tabs" role="tablist" aria-label="Modo de conta online">
+                <div class="auth-mode-tabs" role="tablist" aria-label="Modo de login">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={view === 'login'}
-                    class:active={view === 'login'}
+                    class={[view === 'login' && 'active']}
                     onclick={() => switchAuthView('login')}
                   >
                     Entrar
@@ -407,7 +469,7 @@
                     type="button"
                     role="tab"
                     aria-selected={view === 'signup'}
-                    class:active={view === 'signup'}
+                    class={[view === 'signup' && 'active']}
                     onclick={() => switchAuthView('signup')}
                   >
                     Criar conta
@@ -417,7 +479,7 @@
 
               {#if !supabaseService.isConfigured}
                 <p class="auth-notice" role="status">
-                  Supabase não configurado neste build (.env ausente). Você pode continuar com conta local.
+                  Serviço de login indisponível neste build. Você pode continuar com Conta Local.
                 </p>
               {/if}
 
@@ -602,7 +664,7 @@
                   {:else if view === 'login'}
                     Entrar no Janus
                   {:else if view === 'signup'}
-                    Criar conta online
+                    Criar conta
                   {:else if view === 'confirm'}
                     Confirmar código e entrar
                   {:else if resetStep === 'request'}
@@ -621,7 +683,7 @@
                     {view === 'reset' || view === 'confirm' ? '← Voltar para entrar' : '← Voltar'}
                   </Button>
                   <Button variant="ghost" disabled={busy} onclick={chooseLocal}>
-                    Usar conta local
+                    Usar Conta Local
                   </Button>
                 </div>
               </div>
@@ -629,95 +691,45 @@
           {/if}
 
           <footer class="onboarding-footer">
-            <span>Janus {APP_VERSION}</span>
-            {#if $authUser}
-              <span>· {$authUser.email}</span>
-            {/if}
+            <img class="gi-logo onboarding-gi-logo" src="./gi-logo.jpg" alt="GI Geotecnologia" width="38" height="35" decoding="async" />
+            <span class="onboarding-version">Janus {APP_VERSION}</span>
           </footer>
         </div>
       </div>
     {:else if $onboardingStage === 'preferences'}
       <div class="onboarding-card onboarding-prefs-card animate-fade-up">
         <div class="prefs-header">
-          <span class="prefs-step">PASSO 2 DE 2 · PREFERÊNCIAS INICIAIS</span>
+          <span class="prefs-step">CUSTOMIZAÇÃO</span>
           <h2>Deixe o Janus do seu jeito</h2>
-          <p class="small" style="margin:2px 0 0;">
-            {$authUser
-              ? `Conta online: ${$authUser.email}. `
-              : 'Conta local ativa. '}Tudo aqui pode ser alterado depois em Configurações.
-          </p>
         </div>
 
-        <!-- Core preferences: Display name & 3 Square Sector Cards (no descriptions) -->
+        <!-- Como devo te chamar? + Setor automático -->
         <div class="prefs-section">
-          <label class="field-label" style="margin:0 0 4px;" for="onboarding-display-name">NOME DE EXIBIÇÃO</label>
+          <label class="field-label" style="margin:0 0 5px;" for="onboarding-display-name">COMO DEVO TE CHAMAR?</label>
           <input
             id="onboarding-display-name"
             type="text"
             maxlength="100"
-            placeholder={$systemName ? `Usar "${$systemName}"` : 'Como o Janus deve chamar você'}
+            placeholder={$systemName || 'Seu nome'}
             value={$prefs.name}
-            oninput={(e) =>
-              updatePrefs((p) => {
-                p.name = (e.currentTarget as HTMLInputElement).value;
-              })}
+            oninput={(e) => handleNameInput((e.currentTarget as HTMLInputElement).value)}
           />
 
-          <span class="field-label" style="margin:12px 0 6px;">SETOR</span>
-          {#if isAdminGerencia}
-            <div class="admin-sector-box" role="status">
-              <strong>Gerência</strong>
-              <small>Setor atribuído pelo administrador via Supabase.</small>
-            </div>
-          {:else}
-            <div class="sector-square-grid" role="radiogroup" aria-label="Escolha seu setor">
-              {#each SELF_SELECTABLE_SECTORS as sector (sector.id)}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedSector === sector.id}
-                  class={['sector-square-card', selectedSector === sector.id && 'selected']}
-                  onclick={() => {
-                    selectedSector = sector.id;
-                    Sound.play('toggle');
-                  }}
-                >
-                  <span class="sector-square-icon" aria-hidden="true">
-                    {#if sector.id === 'controle-qualidade'}
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 3 4 7v6c0 4.5 3.4 7.7 8 9 4.6-1.3 8-4.5 8-9V7l-8-4z" />
-                        <path d="m9 12 2 2 4-4" />
-                      </svg>
-                    {:else if sector.id === 'producao'}
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                      </svg>
-                    {:else}
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 12a8 8 0 0 1 16 0" />
-                        <rect x="2" y="12" width="4" height="6" rx="1.5" />
-                        <rect x="18" y="12" width="4" height="6" rx="1.5" />
-                        <path d="M18 18a4 4 0 0 1-4 4h-2" />
-                      </svg>
-                    {/if}
-                  </span>
-                  <strong>{sector.label}</strong>
-                </button>
-              {/each}
-            </div>
-          {/if}
+          <div class="auto-sector-row" role="status">
+            <span class="auto-sector-label">Setor</span>
+            <strong class="auto-sector-pill">
+              {resolvingSector ? 'Identificando…' : resolvedSectorLabel}
+            </strong>
+          </div>
         </div>
 
-        <!-- Core toggles: Help, Mascot, Sounds -->
+        <!-- Você prefere? -->
         <div class="prefs-section">
-          <span class="field-label" style="margin:0 0 2px;">EXPERIÊNCIA</span>
-          <label class="toggle">
+          <span class="field-label" style="margin:0 0 4px;">VOCÊ PREFERE?</span>
+          <label class="toggle hover-reveal-toggle">
             <span>
               <strong>Mostrar ajudas</strong>
-              <small>Dicas de atalhos e descrições ao passar o mouse.</small>
+              <small class="hover-hint">Dicas de atalhos e descrições ao passar o mouse.</small>
             </span>
             <input
               id="onboarding-help-toggle"
@@ -730,10 +742,7 @@
             />
           </label>
           <label class="toggle">
-            <span>
-              <strong>Personagem animado</strong>
-              <small>Exibir o Janus no cabeçalho (desligue para centralizar o nome).</small>
-            </span>
+            <span><strong>Personagem animado</strong></span>
             <input
               id="onboarding-mascot-toggle"
               type="checkbox"
@@ -744,170 +753,104 @@
                   p.assistant = checked;
                 });
                 void tauriService.setTracking(checked);
+                if (checked) reactMascot('wave', 'wave');
               }}
             />
           </label>
           <label class="toggle">
-            <span>
-              <strong>Sons do Janus</strong>
-              <small>Reações sonoras sintetizadas ao interagir.</small>
-            </span>
+            <span><strong>Sons</strong></span>
             <input
               id="onboarding-sound-toggle"
               type="checkbox"
               checked={$prefs.sound}
-              onchange={(e) =>
+              onchange={(e) => {
+                const checked = (e.currentTarget as HTMLInputElement).checked;
                 updatePrefs((p) => {
-                  p.sound = (e.currentTarget as HTMLInputElement).checked;
-                })}
+                  p.sound = checked;
+                });
+                if (checked) Sound.play('toggle');
+              }}
             />
           </label>
         </div>
 
-        <!-- Expandable menu: Appearance -->
-        <details id="onboarding-appearance" class="prefs-accordion">
-          <summary>
+        <!-- Como prefere seu Janus? -->
+        <div class="prefs-section">
+          <span class="field-label" style="margin:0 0 4px;">COMO PREFERE SEU JANUS?</span>
+
+          <label class="toggle">
+            <span><strong>Tema escuro</strong></span>
+            <input
+              id="onboarding-dark-toggle"
+              type="checkbox"
+              checked={$prefs.theme === 'dark'}
+              onchange={(e) => setTheme((e.currentTarget as HTMLInputElement).checked ? 'dark' : 'light')}
+            />
+          </label>
+
+          <label class="toggle">
+            <span><strong>Cantos arredondados</strong></span>
+            <input
+              id="onboarding-corners-toggle"
+              type="checkbox"
+              checked={$prefs.corners === 'rounded'}
+              onchange={(e) => setCornerMode((e.currentTarget as HTMLInputElement).checked ? 'rounded' : 'square')}
+            />
+          </label>
+
+          <label class="toggle">
             <span>
-              <strong>Aparência</strong>
-              <small>Tema escuro, cantos, opacidade e fonte</small>
+              <strong>Painel fixado no topo</strong>
+              <small>Mantém o Janus visível sobre outras janelas.</small>
             </span>
-            <svg class="accordion-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m4 6 4 4 4-4" />
-            </svg>
-          </summary>
+            <input
+              id="onboarding-pinned-toggle"
+              type="checkbox"
+              checked={$prefs.pinned}
+              onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
+            />
+          </label>
 
-          <div class="accordion-body">
-            <label class="toggle">
-              <span>
-                <strong>Tema escuro</strong>
-                <small>Interface escura de alto contraste para jornadas longas.</small>
-              </span>
-              <input
-                id="onboarding-dark-toggle"
-                type="checkbox"
-                checked={$prefs.theme === 'dark'}
-                onchange={(e) => setTheme((e.currentTarget as HTMLInputElement).checked ? 'dark' : 'light')}
-              />
+          <div class="range-group">
+            <label class="range-row" for="onboarding-opacity">
+              <span>Opacidade</span>
+              <output>{$prefs.opacity}%</output>
             </label>
-
-            <label class="toggle">
-              <span>
-                <strong>Cantos arredondados</strong>
-                <small>Desative para usar cantos quadrados retos.</small>
-              </span>
-              <input
-                id="onboarding-corners-toggle"
-                type="checkbox"
-                checked={$prefs.corners === 'rounded'}
-                onchange={(e) => setCornerMode((e.currentTarget as HTMLInputElement).checked ? 'rounded' : 'square')}
-              />
-            </label>
-
-            <div class="range-group">
-              <label class="range-row" for="onboarding-opacity">
-                <span>Opacidade do painel</span>
-                <output>{$prefs.opacity}%</output>
-              </label>
-              <input
-                id="onboarding-opacity"
-                type="range"
-                min="25"
-                max="100"
-                value={$prefs.opacity}
-                oninput={(e) =>
-                  updatePrefs(
-                    (p) => {
-                      p.opacity = Number((e.currentTarget as HTMLInputElement).value);
-                    },
-                    false
-                  )}
-                onchange={() => void savePrefs()}
-              />
-            </div>
-
-            <div class="font-preset-block">
-              <span class="field-label" style="margin:8px 0 5px;">FONTE DA INTERFACE</span>
-              <div class="font-preset-grid" role="radiogroup" aria-label="Escolha a fonte da interface">
-                {#each FONT_PRESETS as preset (preset.id)}
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={$prefs.fontPreset === preset.id}
-                    class={['font-preset-card', $prefs.fontPreset === preset.id && 'selected']}
-                    onclick={() => setFontPreset(preset.id as FontPreset)}
-                  >
-                    <strong style={`font-family:${preset.family} !important;`}>{preset.label}</strong>
-                    <small>{preset.detail}</small>
-                  </button>
-                {/each}
-              </div>
-            </div>
+            <input
+              id="onboarding-opacity"
+              type="range"
+              min="25"
+              max="100"
+              value={$prefs.opacity}
+              oninput={(e) =>
+                updatePrefs(
+                  (p) => {
+                    p.opacity = Number((e.currentTarget as HTMLInputElement).value);
+                  },
+                  false
+                )}
+              onchange={() => void savePrefs()}
+            />
           </div>
-        </details>
 
-        <!-- Expandable menu: Window (Pinned, Free / Top-Center / 3 Position Slots) -->
-        <details id="onboarding-window" class="prefs-accordion">
-          <summary>
-            <span>
-              <strong>Janela</strong>
-              <small>Painel fixado e posições salvas</small>
-            </span>
-            <svg class="accordion-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m4 6 4 4 4-4" />
-            </svg>
-          </summary>
-
-          <div class="accordion-body">
-            <label class="toggle">
-              <span>
-                <strong>Painel fixado no topo</strong>
-                <small>Mantém o Janus visível sobre outras janelas.</small>
-              </span>
-              <input
-                id="onboarding-pinned-toggle"
-                type="checkbox"
-                checked={$prefs.pinned}
-                onchange={(e) => void togglePinnedPref((e.currentTarget as HTMLInputElement).checked)}
-              />
-            </label>
-
-            <span class="field-label" style="margin:8px 0 5px;">POSIÇÃO NA TELA</span>
-            <div class="onboarding-pos-grid">
-              <button
-                type="button"
-                class={['onboarding-pos-btn', $prefs.anchor === 'custom' && 'selected']}
-                onclick={() => void handleAnchorChange('custom')}
-              >
-                Onde eu deixar
-              </button>
-              <button
-                type="button"
-                class={['onboarding-pos-btn', $prefs.anchor === 'top-center' && 'selected']}
-                onclick={() => void handleAnchorChange('top-center')}
-              >
-                Em cima centralizado
-              </button>
-            </div>
-
-            <div class="onboarding-slots-row">
-              {#each [0, 1, 2] as idx (idx)}
-                {@const point = $prefs.positionSlots[idx]}
-                {@const active = $prefs.anchor === `slot-${idx + 1}`}
+          <div class="font-preset-block">
+            <span class="field-label" style="margin:8px 0 5px;">FONTE</span>
+            <div class="font-preset-grid" role="radiogroup" aria-label="Escolha a fonte da interface">
+              {#each FONT_PRESETS as preset (preset.id)}
                 <button
                   type="button"
-                  class={['onboarding-slot-chip', active && 'selected']}
-                  onclick={() =>
-                    point
-                      ? void usePositionSlot(idx as 0 | 1 | 2)
-                      : void savePositionSlot(idx as 0 | 1 | 2)}
+                  role="radio"
+                  aria-checked={$prefs.fontPreset === preset.id}
+                  class={['font-preset-card', $prefs.fontPreset === preset.id && 'selected']}
+                  onclick={() => setFontPreset(preset.id as FontPreset)}
                 >
-                  <strong>Slot {idx + 1}</strong>
-                  <small>{point ? 'Salvo' : 'Salvar atual'}</small>
+                  <strong style={`font-family:${preset.family} !important;`}>{preset.label}</strong>
+                  <small>{preset.detail}</small>
                 </button>
               {/each}
             </div>
           </div>
-        </details>
+        </div>
 
         <div class="prefs-footer-actions">
           <Button
@@ -932,6 +875,7 @@
 
 <style>
   .onboarding-screen {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -939,7 +883,7 @@
     align-items: flex-start;
     justify-content: center;
     padding: 12px 16px 20px;
-    background: radial-gradient(circle at 50% 10%, rgba(105, 166, 207, 0.14), transparent 65%);
+    background: radial-gradient(circle at 50% 18%, rgba(74, 152, 214, 0.16), transparent 64%);
   }
 
   .onboarding-screen.is-splash {
@@ -947,7 +891,47 @@
     cursor: pointer;
   }
 
+  /* Soft blue portal glow as Janus emerges from inside */
+  .portal-aura {
+    position: absolute;
+    left: 50%;
+    top: 38%;
+    width: 260px;
+    height: 260px;
+    transform: translate(-50%, -50%) scale(0.35);
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(90, 174, 238, 0.42) 0%,
+      rgba(60, 128, 192, 0.22) 42%,
+      rgba(60, 128, 192, 0) 74%
+    );
+    filter: blur(18px);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 1.1s ease;
+  }
+
+  .phase-portal .portal-aura {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+
+  .phase-wave .portal-aura,
+  .phase-logo .portal-aura {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1.02);
+  }
+
+  .phase-ready .portal-aura {
+    top: 18%;
+    opacity: 0.28;
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+
   .onboarding-card {
+    position: relative;
+    z-index: 1;
     width: 100%;
     max-width: 400px;
     display: flex;
@@ -968,26 +952,114 @@
     text-align: center;
     gap: 4px;
     padding: 4px 0 2px;
-    transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
+    transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
     will-change: transform;
   }
 
   .onboarding-hero.hero-splash {
-    transform: translateY(96px) scale(1.14);
+    transform: translateY(88px) scale(1.12);
   }
 
   .onboarding-hero.hero-settled {
     transform: translateY(0) scale(1);
   }
 
+  .onboarding-mascot-wrap {
+    position: relative;
+    display: grid;
+    place-items: center;
+    margin-bottom: 2px;
+    opacity: 0;
+    transform: scale(0.42) translateY(14px);
+    transition:
+      transform 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.65s ease;
+  }
+
+  .onboarding-mascot-wrap.emerged {
+    opacity: 1;
+    transform: scale(1.14) translateY(0);
+  }
+
+  .mascot-halo {
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(92, 178, 240, 0.34), rgba(60, 128, 192, 0) 70%);
+    pointer-events: none;
+    opacity: 0.7;
+    animation: janus-halo-breathe 3.6s ease-in-out infinite;
+  }
+
+  @keyframes janus-halo-breathe {
+    0%, 100% {
+      transform: scale(0.95);
+      opacity: 0.45;
+    }
+    50% {
+      transform: scale(1.08);
+      opacity: 0.78;
+    }
+  }
+
+  .onboarding-logo-wrap {
+    width: 210px;
+    height: 70px;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    transform: translateY(-20px) scale(0.92);
+    transition:
+      opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .onboarding-logo-wrap.shown {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  .onboarding-logo-wrap canvas {
+    width: 100%;
+    height: auto;
+    max-height: 68px;
+    object-fit: contain;
+    cursor: pointer;
+    transition: filter 0.25s ease, transform 0.2s ease;
+  }
+
+  .onboarding-logo-wrap canvas:hover {
+    transform: scale(1.03);
+  }
+
+  :global([data-theme='dark']) .onboarding-logo-wrap canvas {
+    filter: invert(1) hue-rotate(180deg) brightness(1.16) contrast(1.06);
+  }
+
+  .onboarding-tagline {
+    margin: 2px 0 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    letter-spacing: 0.04em;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.5s ease 0.1s, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.1s;
+  }
+
+  .onboarding-tagline.shown {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
   .onboarding-reveal {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
     opacity: 0;
     transform: translateY(22px);
     pointer-events: none;
-    transition: opacity 0.48s ease 0.18s, transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.14s;
+    transition: opacity 0.52s ease 0.15s, transform 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.12s;
   }
 
   .onboarding-reveal.visible {
@@ -996,44 +1068,10 @@
     pointer-events: auto;
   }
 
-  .onboarding-mascot-wrap {
-    transform: scale(1.12);
-    margin-bottom: 2px;
-  }
-
-  .onboarding-logo-wrap {
-    width: 210px;
-    height: 74px;
-    display: grid;
-    place-items: center;
-  }
-
-  .onboarding-logo-wrap canvas {
-    width: 100%;
-    height: auto;
-    max-height: 72px;
-    object-fit: contain;
-    cursor: pointer;
-    transition: filter 0.22s ease;
-  }
-
-  :global([data-theme='dark']) .onboarding-logo-wrap canvas {
-    filter: brightness(1.42) contrast(1.08) saturate(1.18)
-      drop-shadow(0 0 1px rgba(215, 236, 255, 0.65))
-      drop-shadow(0 2px 10px rgba(105, 166, 207, 0.36));
-  }
-
-  .onboarding-tagline {
-    margin: 2px 0 0;
-    font-size: 10.5px;
-    color: var(--ink-muted);
-    letter-spacing: 0.02em;
-  }
-
   .choice-heading {
-    margin: 0 0 2px;
+    margin: 0 0 4px;
     text-align: center;
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--ink-secondary);
     font-weight: 600;
   }
@@ -1041,27 +1079,56 @@
   .onboarding-choices {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 10px;
   }
 
   .choice-card {
+    position: relative;
+    overflow: hidden;
     width: 100%;
     display: flex;
     align-items: center;
     gap: 12px;
     text-align: left;
-    padding: 12px 14px;
+    padding: 13px 15px;
     border-radius: var(--radius-md);
     border: 1.5px solid var(--border-card);
     background: var(--surface-card-strong);
+    color: var(--ink-primary);
     box-shadow: 0 2px 8px rgba(10, 22, 32, 0.07);
-    transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.22s ease,
+      color 0.24s ease,
+      box-shadow 0.24s ease;
+  }
+
+  /* Smooth left-to-right sweep animation on hover */
+  .choice-sweep {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgba(60, 98, 124, 0.16), rgba(105, 166, 207, 0.22));
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .choice-card:hover .choice-sweep,
+  .choice-card:focus-visible .choice-sweep {
+    transform: scaleX(1);
+  }
+
+  .choice-card > :not(.choice-sweep) {
+    position: relative;
+    z-index: 1;
   }
 
   .choice-card:hover {
     transform: translateY(-1px);
     border-color: var(--border-accent);
-    box-shadow: 0 5px 14px rgba(10, 22, 32, 0.12);
+    box-shadow: 0 6px 16px rgba(10, 22, 32, 0.12);
   }
 
   .choice-card.choice-primary {
@@ -1070,8 +1137,8 @@
     color: #ffffff;
   }
 
-  .choice-card.choice-primary:hover {
-    background: linear-gradient(135deg, #456f8c, #335974);
+  .choice-card.choice-primary .choice-sweep {
+    background: linear-gradient(90deg, rgba(114, 186, 235, 0.28), rgba(255, 255, 255, 0.14));
   }
 
   .choice-card.choice-primary .choice-icon {
@@ -1079,44 +1146,45 @@
     color: #ffffff;
   }
 
-  .choice-card.choice-primary small {
-    color: rgba(255, 255, 255, 0.85);
-  }
-
   .choice-icon {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
     color: var(--accent);
     display: grid;
     place-items: center;
     flex-shrink: 0;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .choice-card:hover .choice-icon {
+    transform: scale(1.06);
   }
 
   .choice-copy {
     flex: 1;
     min-width: 0;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    align-items: center;
   }
 
   .choice-copy strong {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 700;
-  }
-
-  .choice-copy small {
-    font-size: 10px;
-    line-height: 1.4;
-    color: var(--ink-secondary);
+    letter-spacing: 0.01em;
   }
 
   .choice-arrow {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 700;
     opacity: 0.72;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  }
+
+  .choice-card:hover .choice-arrow {
+    transform: translateX(4px);
+    opacity: 1;
   }
 
   /* Auth form */
@@ -1306,14 +1374,26 @@
 
   .onboarding-footer {
     display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
-    gap: 6px;
-    font-size: 9.5px;
+    gap: 5px;
+    padding-top: 8px;
     color: var(--ink-muted);
-    padding-top: 2px;
   }
 
-  /* Preferences step */
+  .onboarding-gi-logo {
+    width: 38px;
+    height: 35px;
+  }
+
+  .onboarding-version {
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+    color: var(--ink-muted);
+  }
+
+  /* Preferences / Customization step */
   .prefs-header {
     display: flex;
     flex-direction: column;
@@ -1323,7 +1403,7 @@
   .prefs-step {
     font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.09em;
     color: var(--accent);
   }
 
@@ -1340,136 +1420,46 @@
     padding: 11px 12px;
   }
 
-  .admin-sector-box {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1.5px solid var(--border-accent);
-    background: var(--accent-soft);
-  }
-
-  .admin-sector-box strong {
-    font-size: 12px;
-    color: var(--accent);
-  }
-
-  .admin-sector-box small {
-    font-size: 10px;
-    color: var(--ink-secondary);
-  }
-
-  /* 3 Square Sector Cards without descriptions */
-  .sector-square-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .sector-square-card {
-    aspect-ratio: 1 / 0.92;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 8px;
-    padding: 10px 8px;
-    border-radius: var(--radius-md);
-    border: 1.5px solid var(--border-card);
-    background: var(--surface-card-strong);
-    color: var(--ink-primary);
-    transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
-  }
-
-  .sector-square-card:hover {
-    border-color: var(--border-accent);
-    transform: translateY(-1px);
-  }
-
-  .sector-square-card.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    box-shadow: 0 3px 10px rgba(10, 22, 32, 0.08);
-  }
-
-  .sector-square-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-control);
-    color: var(--accent);
-    display: grid;
-    place-items: center;
-  }
-
-  .sector-square-card.selected .sector-square-icon {
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-
-  .sector-square-card strong {
-    font-size: 10.5px;
-    line-height: 1.25;
-    font-weight: 700;
-  }
-
-  .sector-square-card.selected strong {
-    color: var(--accent);
-  }
-
-  .prefs-accordion {
-    background: var(--surface-card);
-    border: 1px solid var(--border-card);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-  }
-
-  .prefs-accordion summary {
-    list-style: none;
+  .auto-sector-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .prefs-accordion summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .prefs-accordion summary span {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .prefs-accordion summary strong {
-    font-size: 11.5px;
-    color: var(--ink-primary);
-  }
-
-  .prefs-accordion summary small {
-    font-size: 9.5px;
-    color: var(--ink-muted);
-  }
-
-  .accordion-chevron {
-    color: var(--ink-muted);
-    transition: transform 0.18s ease;
-    flex-shrink: 0;
-  }
-
-  .prefs-accordion[open] .accordion-chevron {
-    transform: rotate(180deg);
-  }
-
-  .accordion-body {
-    padding: 2px 12px 12px;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 9px;
     border-top: 1px solid var(--border-subtle);
+  }
+
+  .auto-sector-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+
+  .auto-sector-pill {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+  }
+
+  /* Smooth hover-reveal description for "Mostrar ajudas" */
+  .hover-reveal-toggle .hover-hint {
+    display: block;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    margin-top: 0;
+    transition: max-height 0.24s ease, opacity 0.2s ease, margin-top 0.2s ease;
+  }
+
+  .hover-reveal-toggle:hover .hover-hint,
+  .hover-reveal-toggle:focus-within .hover-hint {
+    max-height: 44px;
+    opacity: 1;
+    margin-top: 3px;
   }
 
   .range-group {
@@ -1496,11 +1486,16 @@
     flex-direction: column;
     gap: 2px;
     text-align: left;
-    padding: 8px 10px;
+    padding: 9px 10px;
     border-radius: var(--radius-sm);
     border: 1.5px solid var(--border-card);
     background: var(--surface-card-strong);
-    transition: border-color 0.15s ease, background 0.15s ease;
+    transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease;
+  }
+
+  .font-preset-card:hover {
+    border-color: var(--border-accent);
+    transform: translateY(-1px);
   }
 
   .font-preset-card strong {
@@ -1511,67 +1506,12 @@
   .font-preset-card small {
     font-size: 9px;
     color: var(--ink-muted);
+    line-height: 1.35;
   }
 
   .font-preset-card.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
-  }
-
-  .onboarding-pos-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
-  }
-
-  .onboarding-pos-btn {
-    padding: 8px 9px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-control);
-    background: var(--surface-card-strong);
-    color: var(--ink-primary);
-    font-size: 10.5px;
-    font-weight: 600;
-  }
-
-  .onboarding-pos-btn.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .onboarding-slots-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    margin-top: 8px;
-  }
-
-  .onboarding-slot-chip {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 7px 6px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-card);
-    background: var(--surface-card-strong);
-    color: var(--ink-primary);
-  }
-
-  .onboarding-slot-chip strong {
-    font-size: 10.5px;
-  }
-
-  .onboarding-slot-chip small {
-    font-size: 9px;
-    color: var(--ink-muted);
-  }
-
-  .onboarding-slot-chip.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
   }
 
   .prefs-footer-actions {
@@ -1582,17 +1522,22 @@
   }
 
   @media (max-width: 380px) {
-    .sector-square-grid,
     .font-preset-grid {
       grid-template-columns: 1fr;
     }
+  }
 
-    .sector-square-card {
-      aspect-ratio: auto;
-      flex-direction: row;
-      justify-content: flex-start;
-      text-align: left;
-      padding: 10px 12px;
+  @media (prefers-reduced-motion: reduce) {
+    .portal-aura,
+    .mascot-halo,
+    .onboarding-hero,
+    .onboarding-mascot-wrap,
+    .onboarding-logo-wrap,
+    .onboarding-tagline,
+    .onboarding-reveal,
+    .choice-sweep {
+      animation: none !important;
+      transition: none !important;
     }
   }
 </style>
