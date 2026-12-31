@@ -1,4 +1,15 @@
 <script lang="ts">
+  import Cadastro from './Cadastro.svelte';
+  import {intent,lookup} from './cadastro.mjs';
+  let routine=$state('lots');
+  let searchId=$state('');
+  let revision=$state(0);
+  function prepareTotals(text:string){
+    question=text;
+    includeContext=false;
+    allowSummary=false;
+    activeTab='chat';
+  }
   import ChatAnswer from '../ai/ChatAnswer.svelte';
   import { tick } from 'svelte';
   import Button from '../../components/common/Button.svelte';
@@ -54,12 +65,22 @@
   }: {
     onServiceAction: (action: 'start' | 'stop' | 'ping') => void;
     onSaveConfig: (config: JanusAiConfig) => void;
-    onSetupVenv: () => void;
+    onSetupVenv: (install?:boolean) => void;
     onInstallDeps: () => void;
   } = $props();
 
-  type HubTab = 'chat' | 'tools' | 'project' | 'execution' | 'results';
-  let activeTab = $state<HubTab>('chat');
+  type HubTab = 'cadastro' | 'chat' | 'tools' | 'project' | 'execution' | 'results';
+  let activeTab = $state<HubTab>('cadastro');
+  let later=$state(false)
+  function pythonAction(){
+    if(needSetup){later=false;return}
+    if(!$janusAiStatus.sidecar.running&&!$janusAiStatus.busy){onServiceAction('start')}
+    activeTab='execution'
+  }
+  const extra=$derived(!['chat','cadastro'].includes(activeTab))
+  const missing=$derived(!$janusAiStatus.environment.pythonCompatible)
+  const needSetup=$derived(tauriService.isNative&&!$janusAiStatus.sidecar.running&&(missing||!$janusAiStatus.environment.venvReady))
+
   let selectedCategory = $state<string>('all');
   let question = $state('');
   let quickChat = $state(true);
@@ -312,11 +333,7 @@
       : $janusAiTools.filter((t) => t.category === selectedCategory)
   );
 
-  const GEO_PROMPTS = [
-    'Quais etapas e ferramentas devo usar para auditar áreas de lotes com divergência?',
-    'Resuma as tolerâncias e critérios cadastrais deste projeto.',
-    'Como identificar sobreposições e geometrias inválidas antes da exportação?'
-  ];
+  const GEO_PROMPTS=['Verificar lotes sem tipo de imóvel','Conferir quadras','Verificar geometrias inválidas','Conferir encaixe de vértices'];
 
   async function scrollBottom() {
     await tick();
@@ -345,6 +362,10 @@
 
   async function handleSend(overrideText?: string) {
     if ($aiBusy) return;
+    const local=intent((overrideText??question).trim());
+    if(local){
+      searchId=lookup((overrideText??question).trim());routine=local;revision++;question='';activeTab='cadastro';return;
+    }
     if (!$connectedAgent) {
       openSettings('agent');
       return;
@@ -492,7 +513,7 @@
       </Button>
       <div class="hub-title-wrap">
         <strong>JanusAI</strong>
-        <span>Central geoespacial · {profileLabel($janusAiStatus.config.permissionProfile)}</span>
+        <span>Cadastro e geoprocessamento</span>
       </div>
     </div>
 
@@ -504,20 +525,20 @@
         onclick={() => openSettings('agent')}
       >
         <i aria-hidden="true"></i>
-        <span>{$connectedAgent ? agentLabel($connectedAgent) : 'Conectar LLM'}</span>
+        <span>{$connectedAgent ? agentLabel($connectedAgent) : 'Conectar IA'}</span>
       </button>
 
       <button
         type="button"
         class={['hub-pill', $janusAiStatus.sidecar.running ? 'ok' : 'neutral']}
         title={$janusAiStatus.sidecar.statusMessage}
-        onclick={() => (activeTab = 'execution')}
+        onclick={pythonAction}
       >
         <i aria-hidden="true"></i>
         <span>
           {$janusAiStatus.sidecar.running
-            ? `Python :${$janusAiStatus.sidecar.port}`
-            : 'Serviço parado'}
+            ? 'Python ativo'
+            : $janusAiStatus.busy?'Preparando…':needSetup?'Preparar Python':'Iniciar Python'}
         </span>
       </button>
 
@@ -534,27 +555,23 @@
     </div>
   </header>
 
-  <!-- Navigation tabs (used on compact/narrow screens and for switching secondary panes) -->
-  <div class="hub-tabs" role="tablist" aria-label="Painéis do JanusAI">
-    {#each [
-      ['chat', 'Conversa'],
-      ['tools', `Ferramentas (${$janusAiTools.length})`],
-      ['project', 'Projeto & QGIS'],
-      ['execution', `Execução (${$janusAiLogs.length})`],
-      ['results', 'Resultados']
-    ] as [id, label] (id)}
-      <button
-        type="button"
-        role="tab"
-        class={['hub-tab', activeTab === id && 'active']}
-        aria-selected={activeTab === id}
-        onclick={() => (activeTab = id as HubTab)}
-      >
-        {label}
-      </button>
-    {/each}
+  {#if needSetup && !later}
+    <details class="install" open={!$janusAiStatus.busy}>
+      <summary>{$janusAiStatus.busy?'Preparando ambiente em segundo plano…':'Ativar ferramentas avançadas?'}</summary>
+      <p>O cadastro funciona sem instalação. {missing?'O WinGet instalará o Python 3.12 apenas para você. Ao confirmar, você aceita os termos do instalador.':''} O Janus baixará as dependências em um ambiente isolado.</p>
+      <button disabled={$janusAiStatus.busy} onclick={()=>onSetupVenv(missing)}>Confirmar instalação</button>
+      <button onclick={()=>later=true}>Agora não</button>
+      <div role="status">{$janusAiStatus.message}</div>
+    </details>
+  {/if}
+  <div class="hub-tabs">
+    <button class={['hub-tab',activeTab==='cadastro'&&'active']} onclick={()=>activeTab='cadastro'}>Cadastro</button>
+    <button class={['hub-tab',activeTab==='chat'&&'active']} onclick={()=>activeTab='chat'}>Conversa</button>
+    <select aria-label="Mais opções" class={['hub-tab',extra&&'active']} value={extra?activeTab:''} onchange={e=>activeTab=e.currentTarget.value as HubTab}>
+     <option value="" disabled>Mais</option><option value="project">Configuração</option>
+     <option value="tools">Ferramentas</option><option value="results">Resultados</option><option value="execution">Diagnóstico</option>
+    </select>
   </div>
-
   <!-- Responsive Workspace Body -->
   <div class="hub-body">
     <!-- Panel A: Conversation (always visible on wide screens, or when activeTab === 'chat') -->
@@ -583,11 +600,10 @@
       <div bind:this={transcriptEl} class="hub-transcript" role="log" aria-label="Conversa JanusAI" aria-live="polite">
         {#if !messages.length}
           <div class="hub-empty-chat">
-            <h3>Ambiente geoespacial JanusAI</h3>
+            <h3>O que vamos conferir?</h3>
             <p class="small">
-              Solicite análises em linguagem natural. A orquestração de ferramentas via GeoAgent será acoplada ao serviço Python na Fase 3, mantendo validação de parâmetros e confirmação antes de qualquer alteração.
+              Escolha uma rotina local ou faça uma pergunta ao assistente. As rotinas só começam quando você confirmar a camada.
             </p>
-            {#if $connectedAgent}
               <div class="hub-prompts">
                 {#each GEO_PROMPTS as prompt (prompt)}
                   <button type="button" class="hub-prompt-chip" onclick={() => void handleSend(prompt)}>
@@ -595,7 +611,7 @@
                   </button>
                 {/each}
               </div>
-            {:else}
+            {#if !$connectedAgent}
               <Button variant="primary" style="width:auto;margin-top:8px;" onclick={() => openSettings('agent')}>
                 Configurar provedor LLM (Gemini / outro)
               </Button>
@@ -642,12 +658,12 @@
       </div>
 
       <div class="chat-compose">
-        <label class="field-label" style="margin:0" for="janus-ai-question">SOLICITAÇÃO GEOESPACIAL</label>
+        <label class="field-label" style="margin:0" for="janus-ai-question">PERGUNTA OU COMANDO</label>
         <textarea
           id="janus-ai-question"
           rows="2"
           maxlength="10000"
-          placeholder="Ex.: Analise a camada de lotes e identifique possíveis sobreposições…"
+          placeholder="Ex.: conferir quadras ou localizar lote 000123"
           bind:value={question}
           onkeydown={handleKeydown}
         ></textarea>
@@ -663,6 +679,7 @@
             Chat rápido · {allowSummary && (sourcePath.trim() || qgisLayerName.trim()) ? 'GeoAgent nesta pergunta' : quickChat ? 'Gemini direto' : 'GeoAgent'}
           </label>
         {/if}
+        {#if intent(question)}<small>Comando local · não será enviado ao modelo.</small>{/if}
         <div class="chat-compose-actions">
           <label class="chat-context" style="margin:0;">
             <input type="checkbox" bind:checked={includeContext} />
@@ -672,10 +689,10 @@
             id="ask-ai"
             variant="primary"
             style="width:auto;padding:7px 14px;"
-            disabled={!$connectedAgent || $aiBusy}
+            disabled={(!$connectedAgent && !intent(question)) || $aiBusy}
             onclick={() => void handleSend()}
           >
-            Enviar ↑
+            {intent(question)?'Abrir rotina':'Enviar ↑'}
           </Button>
         </div>
       </div>
@@ -686,15 +703,15 @@
       <!-- Desktop switcher for right-hand workbench panels -->
       <div class="side-subtabs" role="tablist" aria-label="Painéis auxiliares">
         {#each [
-          ['tools', 'Ferramentas'],
-          ['project', 'Projeto & QGIS'],
+          ['cadastro','Cadastro'],['tools', 'Ferramentas'],
+          ['project', 'Configuração'],
           ['execution', 'Execução'],
           ['results', 'Resultados']
         ] as [id, label] (id)}
           <button
             type="button"
             role="tab"
-            class={['side-subtab', (activeTab === 'chat' ? id === 'project' : activeTab === id) && 'active']}
+            class={['side-subtab', (activeTab === 'chat' ? id === 'cadastro' : activeTab === id) && 'active']}
             onclick={() => (activeTab = id as HubTab)}
           >
             {label}
@@ -704,6 +721,11 @@
 
       <div class="side-scroll">
         <!-- Panel B: Tools Catalog -->
+        <div hidden={activeTab!=='cadastro'&&activeTab!=='chat'} class="cad-pane">
+          {#key $activeCity.id+':'+revision}
+            <Cadastro city={$activeCity.id} initial={routine} {searchId} prepare={prepareTotals}/>
+          {/key}
+        </div>
         {#if activeTab === 'tools'}
           <div class="category-chips" aria-label="Categorias de ferramentas">
             <button
@@ -792,7 +814,7 @@
           {/if}
 
         <!-- Panel C: Project & QGIS Context (also default desktop right-pane when activeTab === 'chat') -->
-        {:else if activeTab === 'project' || activeTab === 'chat'}
+        {:else if activeTab === 'project'}
           <Card title="Diagnóstico do ambiente e ponte QGIS">
             <dl class="meta-list">
               <div>
@@ -1018,7 +1040,7 @@
             </dl>
             <p>Cria um ambiente novo e testa GeoAgent, SHP e GPKG. O anterior fica preservado. O serviço inicia após a validação se o plugin estiver ativo.</p>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-              <Button variant="secondary" style="width:auto;" disabled={$janusAiStatus.busy} onclick={onSetupVenv}>
+              <Button variant="secondary" style="width:auto;" disabled={$janusAiStatus.busy} onclick={()=>onSetupVenv(false)}>
                 Preparar ou reparar ambiente Python
               </Button>
               {#if !$janusAiStatus.sidecar.running}
@@ -1134,7 +1156,7 @@
             </Card>
           {/if}
 
-          <Card title="Serviço local (Sidecar Python)">
+          <Card title="Serviço local do JanusAI">
             <dl class="meta-list">
               <div>
                 <dt>Estado</dt>
@@ -1170,7 +1192,7 @@
                 </Button>
               {:else}
                 <Button variant="secondary" style="width:auto;" disabled={$janusAiStatus.busy} onclick={() => onServiceAction('ping')}>
-                  Ping / Healthcheck
+                  Testar conexão
                 </Button>
                 <Button variant="ghost" style="width:auto;" disabled={$janusAiStatus.busy} onclick={() => onServiceAction('stop')}>
                   Parar serviço
@@ -1469,6 +1491,10 @@
     background: var(--danger);
   }
 
+  .install{font:12px system-ui;max-height:135px;overflow:auto;padding:6px;background:var(--surface-card);border-radius:8px}
+  .install button{margin:3px;padding:4px 7px;cursor:pointer}
+  .cad-pane{flex:none}
+  .hub-tabs .hub-tab{flex:1;min-width:0;font:600 12px system-ui;padding:7px 3px;text-align:center}
   .hub-tabs {
     display: flex;
     gap: 4px;
@@ -1607,6 +1633,7 @@
   }
 
   .side-scroll {
+    overflow-x:hidden;
     flex: 1;
     min-height: 0;
     overflow-y: auto;

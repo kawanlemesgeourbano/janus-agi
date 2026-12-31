@@ -1,4 +1,8 @@
 <script lang="ts">
+ import Activities from './Activities.svelte'
+ import {activeCity} from '../../app/state'
+ import {projectLabel} from '../../models/project-ui.mjs'
+ let mode=$state('activities')
  import {onMount} from 'svelte'
  import {tauriService} from '../../services/tauri'
  import {showPage} from '../../app/navigation'
@@ -60,11 +64,21 @@
    {#if base}<button onclick={remove} disabled={busy}>Remover base</button>{/if}
   </div>
  {:else}
-  <h2>Conferir atividades extras</h2>
+  <h2>{projectLabel($activeCity.name)||'Janus Check'}</h2>
+  <select aria-label="Modo de conferência" bind:value={mode}>
+   <option value="activities">Atividades extras</option>
+   <option value="cross">Conferência cruzada</option>
+   <option value="descriptions">Descrições de divergências</option>
+   <option value="legacy">Conferência básica de áreas e pisos</option>
+  </select>
+  {#if mode!=='legacy'}
+   {#key $activeCity.id+mode}<Activities {mode}/>{/key}
+  {:else}
   <p>CSV local de até 15 MB. O arquivo original fica intacto.</p>
   <button class="chosen" disabled={busy} onclick={()=>csv?.click()}>Abrir CSV</button>
   <input hidden type="file" accept=".csv,.tsv" bind:this={csv} onchange={e=>load(e.currentTarget,false)}/>
   <small>{filename}</small>
+  {/if}
  {/if}
  <p role="status">{busy?'Lendo dados locais…':msg}</p>
  {#if guide && base}
@@ -86,7 +100,7 @@
    </details>
   {/each}
   {#if results.length>limit}<button onclick={()=>limit+=30}>Ver mais</button>{/if}
- {:else if !guide && report}
+ {:else if !guide && mode==='legacy' && report}
   <article><strong>{report.issues.length} de {report.total} linhas para revisar</strong>
    <p>{report.codes.length} códigos únicos · {report.identifier}</p>
    {#if chunks.length>1}

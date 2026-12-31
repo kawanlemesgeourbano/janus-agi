@@ -666,6 +666,7 @@ pub fn install_bridge_plugin_into_profile(
         ("metadata.txt", BRIDGE_METADATA),
         ("__init__.py", BRIDGE_INIT),
         ("bridge_plugin.py", BRIDGE_PLUGIN),
+        ("cadastro.py", include_bytes!("../../qgis_plugin/janus_qgis_bridge/cadastro.py")),
     ];
 
     let mut already_up_to_date = true;
@@ -1030,4 +1031,34 @@ mod tests {
         assert_eq!(found[0].version, "3.36");
         let _ = fs::remove_dir_all(&root);
     }
+}
+
+/// Only fixed, read-only cadastral operations and explicit map navigation.
+#[tauri::command]
+pub async fn cadastro_qgis(action: String, config: serde_json::Value) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "layers" | "audit" | "zoom") || !config.is_object() {
+        return Err("Operação cadastral inválida.".into());
+    }
+    let session = read_bridge_session().ok_or("Abra o QGIS e ative Janus QGIS Bridge.")?;
+    let payload = config.to_string();
+    if payload.len() > 15000 {
+        return Err("Selecione menos campos por conferência.".into());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(if action == "audit" { 600 } else { 20 }))
+        .build().map_err(|_| "Falha ao iniciar cliente local.")?;
+    let response = client.get(format!("http://127.0.0.1:{}/cadastro/{action}", session.port))
+        .query(&[("config", payload)])
+        .header("X-Janus-Bridge-Token", session.token)
+        .send().await.map_err(|_| "Ponte indisponível ou tempo esgotado. Confira o QGIS.")?;
+    let status = response.status();
+    if status.as_u16() == 404 {
+        return Err("Atualize a ponte em Projeto & QGIS e desative e reative o complemento no QGIS.".into());
+    }
+    let result: serde_json::Value = response.json().await.map_err(|_| "Resposta inválida da ponte.")?;
+    if !status.is_success() {
+        return Err(result["error"].as_str().unwrap_or("Falha na conferência.").to_owned());
+    }
+    Ok(result)
 }

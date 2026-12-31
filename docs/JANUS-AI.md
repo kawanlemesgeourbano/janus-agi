@@ -127,3 +127,15 @@ Durante os testes reais em Windows, foram identificadas e corrigidas as causas q
 - O endpoint `/health` (e `/diagnostics`) verifica individualmente `python`, `geoagent`, `strands`, `google-genai`, `shapely` (com versão GEOS), `geopandas`, `pyogrio` (com versão GDAL), `pyproj` e `pandas`, gravando o snapshot de versões em cada execução de ferramenta e em `operations.jsonl`.
 - Versões pré-lançamento como Python 3.14+/3.15.x exibem alerta claro recomendando **Python 3.12** (com detecção automática de `py -3.12` / `python3.12` quando instalado), sem destruir ou recriar automaticamente o `venv` existente do usuário.
 
+
+## Cadastro no QGIS · ponte 0.3.0
+
+A aba Cadastro executa rotinas locais sem depender do serviço Python do JanusAI, de um modelo ou de uma chave de API. Requer QGIS com o complemento Janus QGIS Bridge atualizado e ativado. Após atualizar os arquivos, desative e reative apenas o complemento. O projeto pode continuar aberto.
+
+No chat, /cadastro lotes, /cadastro quadras, /cadastro campos, /cadastro geometrias e /cadastro vértices abrem a rotina. Confirme a camada e os campos antes de executar. O número de dígitos de quadra é lembrado por projeto Janus. O formato aceito é QD seguido de espaços opcionais e da quantidade exata de algarismos. Trate códigos especiais como candidatos à revisão.
+
+A ponte cria uma fonte de feições no thread principal e executa a leitura em segundo plano. Não usa o limite da prévia GeoJSON. O identificador é lido como texto. Na ausência de ID_SHAPE o FID só identifica a feição na camada atual. Localizar move o mapa, sem editar o cadastro. Exporte os resultados antes de mudar de aba. No Excel, importe ID_SHAPE como texto.
+
+A validação GEOS precede a comparação de vértices na mesma camada. Um índice espacial limita a busca aos vizinhos. Cada par ordenado gera no máximo um ponto de exemplo. Vértices sobre arestas podem representar junções válidas. Geometrias inválidas ou vazias não participam da comparação. A tolerância é expressa em unidades da camada, não necessariamente metros. Com SRC desconhecido use zero. A rotina não garante ausência de lacunas ou sobreposições.
+
+Preparar pergunta com totais gera um rascunho agregado na conversa, sem copiar nomes de camada, IDs ou coordenadas. Confira o histórico da conversa e o texto antes de enviar a um provedor.

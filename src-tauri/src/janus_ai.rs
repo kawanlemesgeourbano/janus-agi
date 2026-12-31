@@ -208,13 +208,17 @@ fn plugin_dir() -> Result<PathBuf, String> {
     storage::janus_ai_dir()
 }
 
+fn runtime_root(dir: &Path) -> PathBuf {
+    storage::runtime_dir().unwrap_or_else(|| dir.to_path_buf())
+}
+
 fn venv_dir(dir: &Path) -> PathBuf {
     if let Ok(name) = fs::read_to_string(dir.join("active-venv.txt")) {
         if name.len() == 21 && name.starts_with("venv-") && name[5..].bytes().all(|b| b.is_ascii_hexdigit()) {
-            return dir.join(name);
+            return runtime_root(dir).join(name);
         }
     }
-    dir.join("venv")
+    runtime_root(dir).join("venv")
 }
 
 fn venv_python(dir: &Path) -> PathBuf {
@@ -280,6 +284,13 @@ fn python_compatibility(version: &str) -> (bool, String) {
 }
 
 fn detect_python_312() -> Option<String> {
+    #[cfg(windows)]
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let python = PathBuf::from(base).join("Programs/Python/Python312/python.exe");
+        if python.is_file() && probe_python_version(&python,&[]).is_some_and(|v| v.starts_with("3.12.")) {
+            return Some(python.to_string_lossy().into_owned());
+        }
+    }
     let candidates: &[(&str, &[&str])] = if cfg!(windows) {
         &[("py", &["-3.12"]), ("python3.12", &[])]
     } else {
@@ -696,7 +707,9 @@ pub async fn janus_ai_setup_venv(app: tauri::AppHandle) -> Result<JanusAiStatus,
         let name = format!("venv-{}", &generate_session_token()[..16]);
         let mut cmd = Command::new(bin);
         if !flag.is_empty() { cmd.arg(flag); }
-        cmd.arg("-I").arg(script).arg(dir.join(&name))
+        let root = runtime_root(&dir);
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        cmd.arg("-I").arg(script).arg(root.join(&name))
             .env_remove("PYTHONHOME").env_remove("PYTHONPATH").stdin(Stdio::null());
         apply_no_window(&mut cmd);
         // Prepare a different directory while the previous service remains usable.
@@ -744,7 +757,7 @@ pub async fn janus_ai_start_service(app: tauri::AppHandle) -> Result<JanusAiStat
 
         let cfg = read_config(&dir);
         let env_info = detect_environment(&dir, &cfg);
-        if !env_info.venv_ready || !env_info.python_compatible || venv_dir(&dir) == dir.join("venv") {
+        if !env_info.venv_ready || !env_info.python_compatible || venv_dir(&dir) == runtime_root(&dir).join("venv") {
             return Err("Use Preparar ou reparar ambiente Python para validar as dependências antes de iniciar.".into());
         }
         let service_root = resolve_python_service_root()?;
@@ -1256,4 +1269,32 @@ mod tests {
         assert_ne!(t1, t2);
         assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
     }
+}
+
+#[tauri::command]
+pub async fn janus_ai_install_python(confirmed: bool) -> Result<(), String> {
+    if !confirmed || updates::is_probe() || !cfg!(windows) {
+        return Err("A instalação requer confirmação no Windows.".into());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = INSTALL.try_lock().map_err(|_| "Instalação em andamento.")?;
+        let dir = plugin_dir()?;
+        let cfg = read_config(&dir);
+        if !read_state(&dir)?.1 {return Err("Ative o JanusAI primeiro.".into());}
+        if detect_environment(&dir,&cfg).python_compatible {return Ok(());}
+        if !cfg.python_path.is_empty() {return Err("Revise o caminho personalizado do Python em Configurações.".into());}
+        let exe = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Perfil indisponível.")?)
+            .join("Microsoft/WindowsApps/winget.exe");
+        let mut cmd = Command::new(exe);
+        cmd.args(["install","--exact","--id","Python.Python.3.12","--scope","user","--source","winget",
+            "--silent","--disable-interactivity","--accept-source-agreements","--accept-package-agreements"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        apply_no_window(&mut cmd);
+        let status = cmd.status().map_err(|_| "WinGet indisponível. Instale o Python 3.12 pelo instalador oficial.")?;
+        if detect_python_312().is_none() {
+            return Err(format!("Python 3.12 não detectado após WinGet ({status}). Verifique a conexão ou indique o caminho manualmente."));
+        }
+        Ok(())
+    }).await.map_err(|_| "Falha na instalação em segundo plano.".to_string())?
 }

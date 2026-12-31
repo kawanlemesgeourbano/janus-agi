@@ -55,7 +55,7 @@
     onJanusAiOperate: (action: 'install' | 'toggle' | 'remove', enabled?: boolean) => void;
     onJanusAiService: (action: 'start' | 'stop' | 'ping') => void;
     onJanusAiSaveConfig: (config: JanusAiConfig) => void;
-    onJanusAiSetupVenv: () => void;
+    onJanusAiSetupVenv: (install?:boolean) => void;
     onJanusAiInstallDeps: () => void;
     onSelectFont: (role: FontRole, file: File) => void;
     onRestoreFont: (role: FontRole) => void;

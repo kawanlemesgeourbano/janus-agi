@@ -278,7 +278,7 @@ async function boot() {
       onJanusAiOperate: (action, enabled) => void janusAiController.operate(action, enabled),
       onJanusAiService: (action) => void janusAiController.serviceAction(action),
       onJanusAiSaveConfig: (config) => void janusAiController.saveConfig(config),
-      onJanusAiSetupVenv: () => void janusAiController.setupVenv(),
+      onJanusAiSetupVenv: (install=false) => void janusAiController.setupVenv(install),
       onJanusAiInstallDeps: () => void janusAiController.installDeps(),
       onSelectFont: (role, file) => void fontController.selectFont(role, file),
       onRestoreFont: (role) => void fontController.restoreFont(role),

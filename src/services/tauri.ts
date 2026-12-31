@@ -390,6 +390,7 @@ export const tauriService = {
   janusAiToggle: (enabled: boolean) => invoke<JanusAiNativeStatus>('janus_ai_toggle', { enabled }),
   janusAiRemove: () => invoke<JanusAiNativeStatus>('janus_ai_remove'),
   janusAiSaveConfig: (config: JanusAiConfig) => invoke<JanusAiNativeStatus>('janus_ai_save_config', { config }),
+  janusAiInstallPython: () => invoke<void>('janus_ai_install_python',{confirmed:true}),
   janusAiSetupVenv: () => invoke<JanusAiNativeStatus>('janus_ai_setup_venv'),
   janusAiInstallDeps: () => invoke<JanusAiNativeStatus>('janus_ai_install_deps'),
   janusAiStartService: () => invoke<JanusAiNativeStatus>('janus_ai_start_service'),

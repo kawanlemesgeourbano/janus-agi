@@ -231,7 +231,7 @@ export function createJanusAiController(onStatus: (status: JanusAiState) => void
     emit();
   }
 
-  async function setupVenv() {
+  async function setupVenv(install=false) {
     if (state.busy) return;
     if (!tauriService.isNative) {
       appendJanusAiLog('warn', 'A criação do ambiente virtual Python requer o aplicativo nativo.');
@@ -241,6 +241,10 @@ export function createJanusAiController(onStatus: (status: JanusAiState) => void
     emit();
     appendJanusAiLog('info', 'Preparando ambiente limpo e verificando dependências, SHP e GPKG…');
     try {
+      if(install){
+        appendJanusAiLog('info','Instalando Python 3.12 para este usuário pelo WinGet…')
+        await tauriService.janusAiInstallPython()
+      }
       const next = await tauriService.janusAiSetupVenv();
       state = { ...next, busy: false };
       janusAiTools.set([]);

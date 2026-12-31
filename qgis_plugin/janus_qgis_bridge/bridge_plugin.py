@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 SESSION_FILE = Path.home() / ".janus_qgis_bridge.json"
+_audit_lock = threading.Lock()
 
 
 def _serialize_layer_meta(layer: Any) -> dict[str, Any]:
@@ -116,6 +117,16 @@ class _BridgeRequestHandler(BaseHTTPRequestHandler):
         self.server.dispatcher.requested.emit(self._query, future)
         try:
             status, payload = future.result(timeout=15)
+            if status == 202:
+                from .cadastro import _cadastro
+                source, config = payload
+                if not _audit_lock.acquire(False):
+                    status, payload = 409, {"error": "Já existe uma conferência em execução."}
+                else:
+                    try:
+                        status, payload = 200, _cadastro(source, config)
+                    finally:
+                        _audit_lock.release()
         except TimeoutError:
             future.cancel()
             status, payload = 503, {"ok": False, "error": "QGIS ocupado"}
@@ -129,6 +140,14 @@ class _BridgeRequestHandler(BaseHTTPRequestHandler):
         project = QgsProject.instance()
         parsed = urllib.parse.urlparse(self.path)
         params = urllib.parse.parse_qs(parsed.query)
+        if parsed.path.startswith("/cadastro/"):
+            from .cadastro import _prepare_cadastro
+            action = parsed.path.split("/")[-1]
+            config = json.loads(params.get("config", ["{}"])[0])
+            result = _prepare_cadastro(project, self.server.iface, action, config)
+            if action == "audit":
+                return 202, (result, config)
+            return 200, result
 
         if parsed.path == "/health":
             return (

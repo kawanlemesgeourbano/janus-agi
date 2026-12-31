@@ -53,3 +53,21 @@ Use npm run tauri dev para o ambiente local. Para regenerar o acervo original, i
 - [Créditos](CREDITS.md), [ativos](LICENSE-ASSETS.md), [Coucou](LICENSE-COUCOU) e [avisos](THIRD-PARTY-NOTICES.txt)
 
 Documentos de atualização e roadmap anteriores representam a versão de origem. O plano desta edição está em Janus-Antigravity.md.
+
+### Check por projeto
+
+Em Check e Guias, escolha o projeto correto antes da conferência. O processamento é local. Aceita CSV ou TSV de até 40 MB por arquivo em UTF-8 ou Windows-1252. Para XLSX, salve a aba como CSV preservando os zeros iniciais do CCI.
+
+- **Atividades extras** usa o layout completo de atividades do GeoSystem. Com Aferir = Não, a diferença entre QUANT.PISO e Quantidade de pisos é ignorada por padrão. As demais validações continuam.
+- **Conferência cruzada** recebe atividades e relatório de divergências. Compara o CCI textual exato, preserva ocorrências repetidas e sinaliza conflitos. O relatório pode ser paginado (Código imóvel, Data, Tipo e Descrição) ou tabular (CCI, Tipo, Descrição). Confira a origem de arquivos sem identificação do município. CCIs exclusivos do relatório entram no contador de não vinculados.
+- **Descrições de divergências** compara o relatório com os textos do catálogo ativo, tolerando diferenças de acento, caixa e pontuação e reconhecendo marcadores de área e lote. Texto desconhecido ou truncado exige revisão humana.
+- **Regras do projeto** guarda as preferências localmente por ID de projeto. Use Exportar modelo CSV para editar as colunas Divergência, Aferir, Homologado, Atividades, Pisos, Fracionado e Publicidade. Aferir e Homologado aceitam Sim ou Não. Atividades aceita Lote ou Completa. Os demais aceitam Obrigatório ou Vazio. Campo em branco mantém o comportamento padrão. Fracionamento obrigatório aplica-se somente a imóveis com mais de um piso. O CSV substitui os critérios das categorias importadas. As sugestões do PDF com texto extraível preservam campos não inferidos. Revise, aplique ao rascunho e salve. Não há sincronização dessas preferências.
+- **Exportar tudo** inclui todos os apontamentos, mesmo quando há filtros. Importe o CCI como texto no Excel. Casos condicionais e divergências sem regras não devem ser tratados como decisões automáticas.
+
+### Interface simplificada e dados locais
+
+O JanusAI abre em Cadastro. Para localizar, escolha Localizar por ID_SHAPE ou use o comando local `/cadastro localizar lote 000123`. Confira a camada e clique em Localizar no QGIS. Uma ocorrência única é centralizada. Se houver várias, confira o FID. As rotinas de cadastro não exigem o serviço Python do JanusAI.
+
+No Windows, a primeira abertura copia as preferências e os dados dos plugins para `%USERPROFILE%\Documents\Janus\dados` se o destino estiver disponível e ainda não existir. A pasta antiga em `%LOCALAPPDATA%\Janus\dados` é preservada. Não exclua essa pasta, pois contém os ambientes virtuais Python usados pelo Janus. Versões antigas continuam usando a pasta anterior. A documentação fica em `%USERPROFILE%\Documents\Janus\Informacoes`. O armazenamento do WebView2 e as credenciais do Windows continuam independentes.
+
+Se faltar o ambiente para ferramentas avançadas, o JanusAI oferece uma instalação em segundo plano após confirmação. Se necessário, usa WinGet para instalar Python 3.12 por usuário antes de preparar as dependências. Com um ambiente já preparado, Iniciar Python inicia o serviço e abre Diagnóstico.

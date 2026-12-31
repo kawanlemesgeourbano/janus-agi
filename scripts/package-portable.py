@@ -10,9 +10,9 @@ if not args.exe.read_bytes().startswith(b'MZ'):raise SystemExit('Expected Window
 args.output.mkdir(parents=True,exist_ok=True)
 archive=args.output/'Janus-Windows-portatil.zip'
 instructions=rf'''Janus {version} • Windows x64 • versão experimental
-Extraia tudo em pasta nova. Guarde um backup de %LOCALAPPDATA%\Janus\dados antes de abrir Janus.exe.
+Extraia tudo em pasta nova. Dados em %USERPROFILE%\Documents\Janus\dados. Preserve também %LOCALAPPDATA%\Janus para o ambiente Python e o backup anterior.
 Abra Vision para calibrar a leitura local das áreas e revise os modelos antes de copiar.
-Use Check e Guias → Janus Check → Abrir CSV. Em Guias e exemplos importe o arquivo privado Janus.janusbase.
+Use Check e Guias → Atividades extras → Escolher CSV. Em Guias e exemplos importe o arquivo privado Janus.janusbase.
 A consulta e o Check funcionam sem IA. O atualizador antigo está desativado.
 '''
 HIDDEN_FILE_ATTR = (0o644 << 16) | 0x02

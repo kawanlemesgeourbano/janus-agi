@@ -1,6 +1,6 @@
 export const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
 
-function parse(input) {
+export function parse(input) {
   const text = input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n')
   const header = text.split('\n',1)[0].replace(/"[^"]*"/g,'')
   const sep = [';', '\t', ','].sort((a,b)=>header.split(b).length-header.split(a).length)[0]

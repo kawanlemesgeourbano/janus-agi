@@ -14,10 +14,63 @@ const COMPANION_ENTRIES: [&str; 10] = [
     "dados",
 ];
 
-/// Resolves the non-admin per-user data directory (`%LOCALAPPDATA%\Janus\dados` on Windows).
-/// Falls back to `<exe_dir>\dados` if user environment variables are unavailable.
-pub fn user_data_root() -> Result<PathBuf, String> {
+// Keep virtual environments at their original location. Python launchers contain absolute paths.
+pub fn runtime_dir() -> Option<PathBuf> {
+    platform_user_base().map(|d| d.join("Janus/dados/plugins/janus-ai"))
+}
+
+fn stage_data(from: &Path, to: &Path, relative: &Path) -> Result<(), String> {
+    normal_file(from)?;
+    fs::create_dir(to).map_err(|e| e.to_string())?;
+    if !from.exists() { return Ok(()); }
+    for item in fs::read_dir(from).map_err(|e| e.to_string())? {
+        let item = item.map_err(|e| e.to_string())?;
+        let name = item.file_name();
+        let source = item.path();
+        let dest = to.join(&name);
+        if relative == Path::new("plugins/janus-ai") &&
+            (name == "venv" || name.to_string_lossy().starts_with("venv-") || name == "service") {
+            continue;
+        }
+        normal_file(&source)?;
+        if source.is_dir() {
+            stage_data(&source, &dest, &relative.join(name))?;
+        } else if source.is_file() {
+            let count = fs::copy(&source, &dest).map_err(|e| e.to_string())?;
+            if count != source.metadata().map_err(|e| e.to_string())?.len() {
+                return Err("Cópia incompleta dos dados.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn local_documents() -> Option<PathBuf> {
+    if !cfg!(windows) || crate::updates::is_probe() {return None;}
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    let docs = home.join("Documents");
+    normal_file(&docs).ok()?;
+    let janus = docs.join("Janus");
+    normal_file(&janus).ok()?;
+    Some(janus)
+}
+
+fn resolve_root() -> Result<PathBuf,String> {
     if let Some(dir) = platform_user_base() {
+        if let Some(base) = local_documents() {
+            let target = base.join("dados");
+            normal_file(&target)?;
+            if target.join(".janus-local-v1").is_file() {return Ok(target);}
+            if !target.exists() && fs::create_dir_all(&base).is_ok() {
+                let staging = base.join(format!(".migracao-{}",std::process::id()));
+                let old = dir.join("Janus/dados");
+                let copied = stage_data(&old,&staging,Path::new("")).and_then(|_| {
+                    fs::write(staging.join(".janus-local-v1"),b"1").map_err(|e| e.to_string())?;
+                    fs::rename(&staging,&target).map_err(|e| e.to_string())
+                });
+                if copied.is_ok() {return Ok(target);}
+            }
+        }
         let root = dir.join("Janus").join("dados");
         normal_file(&root)?;
         fs::create_dir_all(&root).map_err(|_| "Não foi possível criar a pasta de dados do usuário")?;
@@ -28,6 +81,11 @@ pub fn user_data_root() -> Result<PathBuf, String> {
     normal_file(&root)?;
     fs::create_dir_all(&root).map_err(|_| "Não foi possível criar a pasta de dados")?;
     Ok(root)
+}
+
+pub fn user_data_root() -> Result<PathBuf, String> {
+    static ROOT: std::sync::OnceLock<Result<PathBuf,String>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(resolve_root).clone()
 }
 
 fn platform_user_base() -> Option<PathBuf> {
@@ -168,10 +226,44 @@ pub fn unhide_path(_path: &Path) {}
 pub fn hide_companion_files() {
     let Ok(exe) = std::env::current_exe() else { return; };
     let Some(exe_dir) = exe.parent() else { return; };
+    if let Some(base) = local_documents() {
+        let docs = base.join("Informacoes");
+        let source = exe_dir.join(".janus");
+        if normal_file(&source).is_ok() && normal_file(&docs).is_ok() && fs::create_dir_all(&docs).is_ok() {
+            for name in &COMPANION_ENTRIES[2..8] {
+                let from = source.join(name);
+                let to = docs.join(name);
+                if from.is_file() && normal_file(&from).is_ok() && !to.exists() && fs::copy(from,&to).is_ok() {
+                    unhide_path(&to);
+                }
+            }
+        }
+    }
     for name in COMPANION_ENTRIES {
         let path = exe_dir.join(name);
         if path.exists() {
             hide_path(&path);
         }
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    #[test]
+    fn migration_preserves_source_and_skips_python_runtime() {
+        let base = std::env::temp_dir().join(format!("janus-migration-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let old = base.join("old");
+        let new = base.join("new");
+        let plugin = old.join("plugins/janus-ai");
+        fs::create_dir_all(plugin.join("venv-fixture")).unwrap();
+        fs::write(plugin.join("config.json"), "{}").unwrap();
+        fs::write(old.join("preferencias.json"), "exemplo").unwrap();
+        stage_data(&old,&new,Path::new("")).unwrap();
+        assert_eq!(fs::read(new.join("preferencias.json")).unwrap(),fs::read(old.join("preferencias.json")).unwrap());
+        assert!(new.join("plugins/janus-ai/config.json").is_file());
+        assert!(!new.join("plugins/janus-ai/venv-fixture").exists());
+        assert!(stage_data(&old,&new,Path::new("")).is_err());
+        fs::remove_dir_all(base).unwrap();
     }
 }
