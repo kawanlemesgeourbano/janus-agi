@@ -8,9 +8,10 @@ export type LogoController = {
 
 export async function setupLogo(
   canvas: HTMLCanvasElement,
-  options: { autoPlay?: boolean } = {}
+  options: { autoPlay?: boolean; speed?: number } = {}
 ): Promise<LogoController> {
-  const { autoPlay = true } = options;
+  const { autoPlay = true, speed = 1 } = options;
+  const playbackRate = Math.max(0.25, Math.min(2.5, speed));
   const [data, img] = await Promise.all([
     fetch('./janus-logo-animation.json').then((r) => r.json()) as Promise<Atlas>,
     new Promise<HTMLImageElement>((resolve, reject) => {
@@ -56,7 +57,7 @@ export async function setupLogo(
     const start = performance.now();
     draw(0);
     const step = (now: number) => {
-      const elapsed = now - start;
+      const elapsed = (now - start) * playbackRate;
       const n = ends.findIndex((end) => elapsed < end);
       if (n < 0) {
         draw(0);

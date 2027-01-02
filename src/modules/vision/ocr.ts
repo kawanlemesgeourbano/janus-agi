@@ -220,3 +220,98 @@ export async function recognize(source: HTMLCanvasElement) {
 
   return recognizeCanvas(w, light, [165, 195, 135]);
 }
+
+export type OcrLocatedItem = {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  confidence: number;
+  kind: 'line' | 'word';
+};
+
+/**
+ * Performs layout-aware OCR on a white-background dialog region (such as GeoSystem's
+ * "Vincular Cadastro" panel) to locate headers, "Diferença" labels, and numeric cells
+ * with pixel coordinates in the source canvas coordinate space.
+ */
+export async function recognizeDialogItems(source: HTMLCanvasElement): Promise<OcrLocatedItem[]> {
+  const w = await (engine ??= init());
+  // Upscale moderately when small so 11-12px ERP table fonts read crisply, or keep 1x on HD captures
+  const scale = source.width < 900 ? 1.5 : 1;
+  const work = document.createElement('canvas');
+  work.width = Math.max(1, Math.round(source.width * scale));
+  work.height = Math.max(1, Math.round(source.height * scale));
+  const ctx = work.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, work.width, work.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, work.width, work.height);
+
+  await w.setParameters({
+    tessedit_char_whitelist:
+      '-+0123456789,. :/%()aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZçÇãÃõÕáÁéÉíÍóÓúÚâÂêÊôÔ²',
+    tessedit_pageseg_mode: PSM.SPARSE_TEXT
+  });
+
+  try {
+    const res = await w.recognize(work, {}, { blocks: true });
+    const items: OcrLocatedItem[] = [];
+    const blocks = (res.data as unknown as {
+      blocks?: Array<{
+        paragraphs?: Array<{
+          lines?: Array<{
+            text?: string;
+            confidence?: number;
+            bbox?: { x0: number; y0: number; x1: number; y1: number };
+            words?: Array<{
+              text?: string;
+              confidence?: number;
+              bbox?: { x0: number; y0: number; x1: number; y1: number };
+            }>;
+          }>;
+        }>;
+      }>;
+    }).blocks;
+
+    for (const block of blocks ?? []) {
+      for (const para of block.paragraphs ?? []) {
+        for (const line of para.lines ?? []) {
+          if (line.text?.trim() && line.bbox) {
+            items.push({
+              text: line.text.trim(),
+              confidence: line.confidence ?? 70,
+              kind: 'line',
+              bbox: {
+                x0: Math.round(line.bbox.x0 / scale),
+                y0: Math.round(line.bbox.y0 / scale),
+                x1: Math.round(line.bbox.x1 / scale),
+                y1: Math.round(line.bbox.y1 / scale)
+              }
+            });
+          }
+          for (const word of line.words ?? []) {
+            if (word.text?.trim() && word.bbox) {
+              items.push({
+                text: word.text.trim(),
+                confidence: word.confidence ?? 70,
+                kind: 'word',
+                bbox: {
+                  x0: Math.round(word.bbox.x0 / scale),
+                  y0: Math.round(word.bbox.y0 / scale),
+                  x1: Math.round(word.bbox.x1 / scale),
+                  y1: Math.round(word.bbox.y1 / scale)
+                }
+              });
+            }
+          }
+        }
+      }
+    }
+    return items;
+  } finally {
+    // Restore single-line high-precision numeric mode for cropped Lote & Construção boxes
+    await w.setParameters({
+      tessedit_char_whitelist: '-+0123456789,. :aAbBcCdDeEfFgGiIlLmMnNoOpPrRsStTuU',
+      tessedit_pageseg_mode: PSM.SINGLE_LINE
+    });
+  }
+}

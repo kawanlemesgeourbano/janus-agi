@@ -7,6 +7,16 @@
   import { findGuidanceNote, validProject } from '../../models/project-ui.mjs';
   import { categoryGroups } from '../../models/categories.mjs';
   import { normalize } from '../../models/model.mjs';
+  import {
+    QUICK_SHORTCUT_KEYS,
+    applyQuickSlotsToBindings,
+    assignQuickSlot,
+    buildQuickSlotsFromBindings,
+    computeDraftNumbering,
+    extractOrderedCategories,
+    moveArrayItem,
+    moveCategoryInItems
+  } from '../../models/divergence-order.mjs';
   import type { City, Guidance } from '../../app/config';
   import {
     activeCity,
@@ -26,7 +36,13 @@
   import { resetProjectFilters, setPdfBusy } from '../../app/navigation';
   import { Sound } from '../avatar/sound';
 
-  type DraftItem = { category: string; text: string; page?: number; include: boolean };
+  type DraftItem = { uid: string; category: string; text: string; page?: number; include: boolean };
+
+  let uidCounter = 0;
+  function makeUid() {
+    uidCounter += 1;
+    return `draft-${Date.now()}-${uidCounter}`;
+  }
 
   let open = $derived($activeModal === 'project-editor');
   let modalStep = $state<'form' | 'shortcuts'>('form');
@@ -42,20 +58,44 @@
   let readProgress = $state('');
   let importError = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
-  let quickShortcutMode = $state<'default' | 'custom'>('default');
-  let selectedShortcutCategories = $state<string[]>([]);
+  let quickSlots = $state<Record<string, string>>(
+    Object.fromEntries(QUICK_SHORTCUT_KEYS.map((k: string) => [k, '']))
+  );
+
+  // Drag state for category pills and item rows
+  let dragCatIdx = $state<number | null>(null);
+  let dragOverCatIdx = $state<number | null>(null);
+  let dragRowIdx = $state<number | null>(null);
+  let dragOverRowIdx = $state<number | null>(null);
+
   let wasOpen = false;
 
-  let noteCategories = $derived([
-    ...new Set(draftItems.filter((i) => i.include).map((i) => i.category.trim()).filter(Boolean))
-  ]);
+  let noteCategories = $derived(extractOrderedCategories(draftItems, true) as string[]);
+  let draftNumbers = $derived(
+    computeDraftNumbering(draftItems) as { categoryNumber: number; itemNumber: number; code: string }[]
+  );
+  let prefixLabel = $derived($prefs.prefix === 'Alt+Shift' ? 'Alt + Shift' : 'Ctrl + Shift');
+  let assignedSlotCount = $derived(
+    QUICK_SHORTCUT_KEYS.filter((k: string) => Boolean(quickSlots[k] && noteCategories.includes(quickSlots[k]))).length
+  );
 
-  function toggleQuickShortcutCategory(cat: string) {
-    if (selectedShortcutCategories.includes(cat)) {
-      selectedShortcutCategories = selectedShortcutCategories.filter((c) => c !== cat);
-    } else if (selectedShortcutCategories.length < 10) {
-      selectedShortcutCategories = [...selectedShortcutCategories, cat];
-    }
+  function fillDefaultQuickSlots(cats: string[]) {
+    const next: Record<string, string> = Object.fromEntries(
+      QUICK_SHORTCUT_KEYS.map((k: string) => [k, ''])
+    );
+    cats.slice(0, 10).forEach((cat, idx) => {
+      next[QUICK_SHORTCUT_KEYS[idx]] = cat;
+    });
+    quickSlots = next;
+  }
+
+  function clearAllQuickSlots() {
+    quickSlots = Object.fromEntries(QUICK_SHORTCUT_KEYS.map((k: string) => [k, '']));
+    Sound.play('toggle');
+  }
+
+  function handleSlotSelect(slotKey: string, categoryName: string) {
+    quickSlots = assignQuickSlot(quickSlots, slotKey, categoryName) as Record<string, string>;
     Sound.play('toggle');
   }
 
@@ -70,7 +110,9 @@
         editingId = current?.id || null;
         cityName = current?.name || '';
         projectSource = current?.source || 'Cadastro manual';
-        draftItems = current ? current.items.map((i) => ({ ...i, include: true })) : [];
+        draftItems = current
+          ? current.items.map((i) => ({ uid: makeUid(), category: i.category, text: i.text, include: true }))
+          : [];
         draftGuidance = structuredClone(
           current
             ? getGuidanceForCity(current)
@@ -81,8 +123,16 @@
         pdfFailed = false;
         readProgress = '';
         importError = '';
-        quickShortcutMode = 'default';
-        selectedShortcutCategories = [];
+        const cats = extractOrderedCategories(draftItems, true) as string[];
+        if (current) {
+          quickSlots = buildQuickSlotsFromBindings(
+            cats,
+            $prefs.bindings[current.id] ?? {},
+            $prefs.prefix
+          ) as Record<string, string>;
+        } else {
+          fillDefaultQuickSlots(cats);
+        }
         if (fileInput) fileInput.value = '';
       });
     } else if (!isOpen) {
@@ -116,13 +166,15 @@
       if (detectedCity) {
         cityName = detectedCity;
       }
-      draftItems = (parseDivergencePages(pages) as Omit<DraftItem, 'include'>[]).map((i) => ({ ...i, include: true }));
+      draftItems = (parseDivergencePages(pages) as { category: string; text: string; page?: number }[]).map((i) => ({
+        ...i,
+        uid: makeUid(),
+        include: true
+      }));
       draftGuidance = parseGuidance(pages) as Guidance;
       draftDocumentText = pages.join('\n\n').slice(0, 500000);
-      quickShortcutMode = 'default';
-      selectedShortcutCategories = [
-        ...new Set(draftItems.map((i) => i.category.trim()).filter(Boolean))
-      ].slice(0, 10);
+      const cats = extractOrderedCategories(draftItems, true) as string[];
+      fillDefaultQuickSlots(cats);
       readProgress = `${pages.length} página(s) lida(s).`;
       if (!draftItems.length) {
         importError =
@@ -153,8 +205,7 @@
     draftItems = [];
     projectSource = 'Cadastro manual';
     draftGuidance = { parameters: parameterTitles.map((title: string) => ({ title, text: '' })), notes: {} };
-    quickShortcutMode = 'default';
-    selectedShortcutCategories = [];
+    clearAllQuickSlots();
     importError = '';
     readProgress = 'Cadastro manual selecionado.';
     if (fileInput) fileInput.value = '';
@@ -162,7 +213,25 @@
 
   function addTextRow() {
     if (draftItems.length >= 500) return;
-    draftItems = [...draftItems, { category: '', text: '', include: true }];
+    const lastCat = draftItems.length ? draftItems[draftItems.length - 1].category : '';
+    draftItems = [...draftItems, { uid: makeUid(), category: lastCat, text: '', include: true }];
+  }
+
+  function removeTextRow(index: number) {
+    draftItems = draftItems.filter((_, i) => i !== index);
+    Sound.play('toggle');
+  }
+
+  function moveDraftRow(from: number, to: number) {
+    if (to < 0 || to >= draftItems.length || from === to) return;
+    draftItems = moveArrayItem(draftItems, from, to) as DraftItem[];
+    Sound.play('navigate');
+  }
+
+  function moveDraftCategory(from: number, to: number) {
+    if (to < 0 || to >= noteCategories.length || from === to) return;
+    draftItems = moveCategoryInItems(draftItems, from, to, true) as DraftItem[];
+    Sound.play('navigate');
   }
 
   function addParameterRow() {
@@ -219,33 +288,30 @@
   function handleSaveClick() {
     if (pdfBusy || !validateForm()) return;
     if (noteCategories.length > 0) {
-      if (!selectedShortcutCategories.length) {
-        selectedShortcutCategories = noteCategories.slice(0, 10);
+      // Clean stale categories from quickSlots and pre-populate only on brand-new project if all empty
+      const validSet = new Set(noteCategories);
+      const cleaned: Record<string, string> = {};
+      let anyValid = false;
+      for (const k of QUICK_SHORTCUT_KEYS) {
+        const val = quickSlots[k] || '';
+        cleaned[k] = validSet.has(val) ? val : '';
+        if (cleaned[k]) anyValid = true;
+      }
+      quickSlots = cleaned;
+      if (!anyValid && !editingId) {
+        fillDefaultQuickSlots(noteCategories);
       }
       modalStep = 'shortcuts';
       Sound.play('navigate');
       return;
     }
-    void finalizeProjectSave('default');
+    void finalizeProjectSave();
   }
 
-  async function finalizeProjectSave(mode: 'default' | 'custom') {
+  async function finalizeProjectSave() {
     if (pdfBusy) return;
     const name = cityName.trim();
     const included = draftItems.filter((i) => i.include);
-
-    let orderedIncluded = included;
-    if (mode === 'custom' && selectedShortcutCategories.length > 0) {
-      const validSet = new Set(noteCategories);
-      const priority = selectedShortcutCategories.filter((c) => validSet.has(c)).slice(0, 10);
-      const prioritySet = new Set(priority);
-      const prioritized: DraftItem[] = [];
-      for (const cat of priority) {
-        prioritized.push(...included.filter((i) => i.category.trim() === cat));
-      }
-      const rest = included.filter((i) => !prioritySet.has(i.category.trim()));
-      orderedIncluded = [...prioritized, ...rest];
-    }
 
     const plainGuidance = $state.snapshot(draftGuidance);
     const id =
@@ -258,7 +324,7 @@
       id,
       name,
       source: projectSource.trim() || 'Cadastro manual',
-      items: orderedIncluded.map((i, idx) => ({
+      items: included.map((i, idx) => ({
         key: 'custom-' + idx,
         category: i.category.trim(),
         text: i.text.trim()
@@ -272,6 +338,8 @@
       modalStep = 'form';
       return;
     }
+
+    const finalCategories = extractOrderedCategories(entry.items, false) as string[];
 
     clearGuidanceCache(entry.id);
     catalog.update((list) => {
@@ -287,9 +355,13 @@
     updatePrefs((p) => {
       p.customCities = [...p.customCities.filter((c) => c.id !== entry.id), entry];
       p.city = entry.id;
-      if (mode === 'custom') {
-        delete p.bindings[entry.id];
-      }
+      p.bindings[entry.id] = applyQuickSlotsToBindings(
+        finalCategories,
+        quickSlots,
+        p.prefix,
+        p.bindings[entry.id] ?? {},
+        true
+      ) as Record<string, string>;
     });
 
     resetProjectFilters();
@@ -305,10 +377,10 @@
   {open}
   id="city-editor"
   eyebrow={modalStep === 'shortcuts' ? 'ATALHOS RÁPIDOS (1 A 0)' : editingId ? 'EDITAR PROJETO' : 'NOVO PROJETO'}
-  title={modalStep === 'shortcuts' ? 'Atalhos rápidos (1 a 0)' : editingId ? 'Editar projeto' : 'Adicionar projeto'}
+  title={modalStep === 'shortcuts' ? 'Definir atalhos por divergência' : editingId ? 'Editar projeto' : 'Adicionar projeto'}
   closeLabel="Fechar cadastro de projeto"
   canDismiss={!pdfBusy}
-  maxWidth="480px"
+  maxWidth="510px"
   onclose={closeModal}
 >
   {#if modalStep === 'form'}
@@ -339,24 +411,159 @@
       </details>
     {/if}
 
-    <p class="small">{draftItems.length} texto(s) carregado(s).</p>
+    {#if noteCategories.length > 1}
+      <div class="cat-order-panel">
+        <div class="cat-order-head">
+          <span class="field-label" style="margin:0;">ORDEM DAS DIVERGÊNCIAS (ARRASTE PARA REORDENAR)</span>
+          <span class="cat-order-hint">{noteCategories.length} categorias</span>
+        </div>
+        <div class="cat-order-list" role="list" aria-label="Ordem das categorias de divergência">
+          {#each noteCategories as cat, cIdx (cat)}
+            <div
+              role="listitem"
+              class={[
+                'cat-order-item',
+                dragCatIdx === cIdx && 'is-dragging',
+                dragOverCatIdx === cIdx && dragCatIdx !== cIdx && 'is-drag-over'
+              ]}
+              draggable="true"
+              ondragstart={(e) => {
+                dragCatIdx = cIdx;
+                e.dataTransfer?.setData('text/plain', String(cIdx));
+              }}
+              ondragover={(e) => {
+                e.preventDefault();
+                dragOverCatIdx = cIdx;
+              }}
+              ondragleave={() => {
+                if (dragOverCatIdx === cIdx) dragOverCatIdx = null;
+              }}
+              ondrop={(e) => {
+                e.preventDefault();
+                if (dragCatIdx !== null && dragCatIdx !== cIdx) {
+                  moveDraftCategory(dragCatIdx, cIdx);
+                }
+                dragCatIdx = null;
+                dragOverCatIdx = null;
+              }}
+              ondragend={() => {
+                dragCatIdx = null;
+                dragOverCatIdx = null;
+              }}
+            >
+              <span class="drag-grip" aria-hidden="true" title="Arrastar divergência">⠿</span>
+              <span class="cat-num-badge">{cIdx + 1}.</span>
+              <span class="cat-order-name">{cat}</span>
+              <div class="row-move-btns">
+                <button
+                  type="button"
+                  disabled={cIdx === 0}
+                  aria-label={`Subir categoria ${cat}`}
+                  onclick={() => moveDraftCategory(cIdx, cIdx - 1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  disabled={cIdx === noteCategories.length - 1}
+                  aria-label={`Descer categoria ${cat}`}
+                  onclick={() => moveDraftCategory(cIdx, cIdx + 1)}
+                >
+                  ↓
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
-    <div style="max-height:220px;overflow-y:auto;">
-      {#each draftItems as item, index (index)}
-        <div class="draft-row">
-          <label style="font-size:10.5px;display:flex;align-items:center;gap:6px;">
-            <input type="checkbox" bind:checked={item.include} />
-            Texto {index + 1}{item.page ? ` · pág. ${item.page}` : ''}
-          </label>
+    <div class="draft-header-bar">
+      <p class="small" style="margin:0;">{draftItems.length} texto(s) carregado(s) · arraste para trocar a ordem e numeração.</p>
+    </div>
+
+    <div class="draft-items-scroll" role="list" aria-label="Textos de divergência">
+      {#each draftItems as item, index (item.uid)}
+        <div
+          role="listitem"
+          class={[
+            'draft-row',
+            dragRowIdx === index && 'is-dragging',
+            dragOverRowIdx === index && dragRowIdx !== index && 'is-drag-over'
+          ]}
+          draggable="true"
+          ondragstart={(e) => {
+            if ((e.target as HTMLElement)?.closest('input,textarea')) {
+              e.preventDefault();
+              return;
+            }
+            dragRowIdx = index;
+            e.dataTransfer?.setData('text/plain', String(index));
+          }}
+          ondragover={(e) => {
+            e.preventDefault();
+            dragOverRowIdx = index;
+          }}
+          ondragleave={() => {
+            if (dragOverRowIdx === index) dragOverRowIdx = null;
+          }}
+          ondrop={(e) => {
+            e.preventDefault();
+            if (dragRowIdx !== null && dragRowIdx !== index) {
+              moveDraftRow(dragRowIdx, index);
+            }
+            dragRowIdx = null;
+            dragOverRowIdx = null;
+          }}
+          ondragend={() => {
+            dragRowIdx = null;
+            dragOverRowIdx = null;
+          }}
+        >
+          <div class="draft-row-top">
+            <label class="draft-include-label">
+              <span class="drag-grip" aria-hidden="true" title="Arrastar linha">⠿</span>
+              <input type="checkbox" bind:checked={item.include} />
+              <span class="draft-live-num">{draftNumbers[index]?.code || '—'}</span>
+              <span>Texto {index + 1}{item.page ? ` · pág. ${item.page}` : ''}</span>
+            </label>
+            <div class="row-move-btns">
+              <button
+                type="button"
+                disabled={index === 0}
+                aria-label={`Subir texto ${index + 1}`}
+                onclick={() => moveDraftRow(index, index - 1)}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                disabled={index === draftItems.length - 1}
+                aria-label={`Descer texto ${index + 1}`}
+                onclick={() => moveDraftRow(index, index + 1)}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                class="row-del-btn"
+                aria-label={`Remover texto ${index + 1}`}
+                onclick={() => removeTextRow(index)}
+              >
+                ×
+              </button>
+            </div>
+          </div>
           <input
             maxlength="120"
-            placeholder="Categoria"
+            placeholder="Categoria (ex.: Área construída divergente)"
             aria-label={`Categoria do texto ${index + 1}`}
             bind:value={item.category}
           />
           <textarea
             rows="2"
             maxlength="4000"
+            placeholder="Texto da divergência…"
             aria-label={`Descrição do texto ${index + 1}`}
             bind:value={item.text}
           ></textarea>
@@ -365,7 +572,7 @@
     </div>
 
     <div class="position-buttons">
-      <Button variant="secondary" disabled={pdfBusy} onclick={addTextRow}>+ Adicionar texto</Button>
+      <Button variant="secondary" disabled={pdfBusy} onclick={addTextRow}>+ Adicionar divergência</Button>
       <Button variant="secondary" disabled={pdfBusy} onclick={resetManual}>Começar sem PDF</Button>
     </div>
 
@@ -397,9 +604,9 @@
       {#if !noteCategories.length}
         <p class="small">Cadastre as divergências para editar as orientações.</p>
       {:else}
-        {#each noteCategories as name (name)}
+        {#each noteCategories as name, idx (name)}
           <label class="field-label" style="text-transform:none;letter-spacing:0;font-size:11px;">
-            {name}
+            {idx + 1}. {name}
             <textarea
               rows="3"
               maxlength="20000"
@@ -420,72 +627,64 @@
 
     <div style="margin-top:14px;">
       <Button variant="primary" disabled={pdfBusy} onclick={handleSaveClick}>
-        Salvar
+        Continuar para atalhos →
       </Button>
     </div>
   {:else}
     <div class="shortcuts-step animate-fade-up">
       <p class="shortcuts-intro">
-        Escolha até <strong>10 divergências</strong> para os atalhos rápidos (1 a 9 e 0) ou deixe o padrão automático.
+        Defina rapidamente qual divergência ficará em cada atalho (<strong>{prefixLabel} + 1 a 0</strong>).
+        Divergências sem atalho continuam aparecendo normalmente na lista do projeto.
       </p>
 
-      <div class="quick-mode-tabs">
-        <button
-          type="button"
-          class={[quickShortcutMode === 'default' && 'active']}
-          onclick={() => {
-            quickShortcutMode = 'default';
-          }}
-        >
-          Padrão (10 primeiras)
-        </button>
-        <button
-          type="button"
-          class={[quickShortcutMode === 'custom' && 'active']}
-          onclick={() => {
-            quickShortcutMode = 'custom';
-          }}
-        >
-          Escolher ({selectedShortcutCategories.length}/10)
-        </button>
+      <div class="quick-slots-toolbar">
+        <span class="slots-count-pill">{assignedSlotCount}/10 atalhos definidos</span>
+        <div class="slots-quick-btns">
+          <button
+            type="button"
+            onclick={() => {
+              fillDefaultQuickSlots(noteCategories);
+              Sound.play('toggle');
+            }}
+          >
+            Preencher 10 primeiras
+          </button>
+          <button type="button" onclick={clearAllQuickSlots}>
+            Limpar atalhos
+          </button>
+        </div>
       </div>
 
-      {#if quickShortcutMode === 'default'}
-        <div class="quick-shortcuts-preview">
-          {#each noteCategories.slice(0, 10) as cat, idx (cat)}
-            <div class="quick-shortcut-preview-row">
-              <kbd class="quick-shortcut-key">{idx === 9 ? '0' : idx + 1}</kbd>
-              <span class="quick-shortcut-name">{cat}</span>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <div class="quick-shortcuts-list">
-          {#each noteCategories as cat (cat)}
-            <label class={['quick-shortcut-item', selectedShortcutCategories.includes(cat) && 'selected']}>
-              <input
-                type="checkbox"
-                checked={selectedShortcutCategories.includes(cat)}
-                disabled={!selectedShortcutCategories.includes(cat) && selectedShortcutCategories.length >= 10}
-                onchange={() => toggleQuickShortcutCategory(cat)}
-              />
-              <span class="quick-shortcut-name">{cat}</span>
-              {#if selectedShortcutCategories.includes(cat)}
-                <kbd class="quick-shortcut-key">
-                  {selectedShortcutCategories.indexOf(cat) === 9 ? '0' : selectedShortcutCategories.indexOf(cat) + 1}
-                </kbd>
-              {/if}
-            </label>
-          {/each}
-        </div>
+      <div class="quick-slots-grid">
+        {#each QUICK_SHORTCUT_KEYS as slotKey (slotKey)}
+          <div class={['quick-slot-row', Boolean(quickSlots[slotKey]) && 'assigned']}>
+            <kbd class="quick-shortcut-key">{prefixLabel} + {slotKey}</kbd>
+            <select
+              aria-label={`Divergência para o atalho ${prefixLabel} + ${slotKey}`}
+              value={quickSlots[slotKey] || ''}
+              onchange={(e) => handleSlotSelect(slotKey, (e.currentTarget as HTMLSelectElement).value)}
+            >
+              <option value="">— Sem atalho —</option>
+              {#each noteCategories as cat, cIdx (cat)}
+                <option value={cat}>{cIdx + 1}. {cat}</option>
+              {/each}
+            </select>
+          </div>
+        {/each}
+      </div>
+
+      {#if noteCategories.length > assignedSlotCount}
+        <p class="unassigned-note">
+          ✓ {noteCategories.length - assignedSlotCount} divergência(s) ficará(ão) visível(is) na lista sem atalho configurado.
+        </p>
       {/if}
 
       <div class="shortcuts-actions">
         <Button variant="secondary" style="width:auto;" onclick={() => (modalStep = 'form')}>
           ← Voltar
         </Button>
-        <Button variant="primary" onclick={() => void finalizeProjectSave(quickShortcutMode)}>
-          {quickShortcutMode === 'default' ? 'Usar padrão e concluir' : 'Salvar atalhos e concluir'}
+        <Button variant="primary" onclick={() => void finalizeProjectSave()}>
+          Salvar projeto e concluir
         </Button>
       </div>
     </div>
@@ -493,10 +692,172 @@
 </Modal>
 
 <style>
+  .cat-order-panel {
+    margin-top: 10px;
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+  }
+
+  .cat-order-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+
+  .cat-order-hint {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+  }
+
+  .cat-order-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 150px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .cat-order-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-card-strong);
+    font-size: 11px;
+    cursor: grab;
+    transition: border-color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
+  }
+
+  .cat-order-item:active {
+    cursor: grabbing;
+  }
+
+  .cat-order-item.is-dragging,
+  .draft-row.is-dragging {
+    opacity: 0.48;
+  }
+
+  .cat-order-item.is-drag-over,
+  .draft-row.is-drag-over {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .drag-grip {
+    color: var(--ink-muted);
+    font-size: 12px;
+    line-height: 1;
+    cursor: grab;
+    user-select: none;
+  }
+
+  .cat-num-badge,
+  .draft-live-num {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    flex-shrink: 0;
+  }
+
+  .cat-order-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .draft-header-bar {
+    margin: 10px 0 6px;
+  }
+
+  .draft-items-scroll {
+    max-height: 230px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 2px;
+  }
+
+  .draft-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .draft-include-label {
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .row-move-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .row-move-btns button {
+    width: 21px;
+    height: 21px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--ink-secondary);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .row-move-btns button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .row-move-btns button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .row-move-btns button.row-del-btn {
+    color: var(--danger);
+    border-color: rgba(200, 48, 35, 0.3);
+  }
+
+  .row-move-btns button.row-del-btn:hover {
+    background: rgba(200, 48, 35, 0.12);
+    border-color: var(--danger);
+  }
+
   .shortcuts-step {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
   }
 
   .shortcuts-intro {
@@ -506,84 +867,95 @@
     line-height: 1.5;
   }
 
-  .quick-mode-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 5px;
-    background: var(--surface-muted);
-    padding: 3px;
-    border-radius: var(--radius-sm);
+  .quick-slots-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
 
-  .quick-mode-tabs button {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 7px 10px;
-    border-radius: var(--radius-xs);
-    color: var(--ink-muted);
-    transition: background 0.18s ease, color 0.18s ease;
-  }
-
-  .quick-mode-tabs button.active {
-    background: var(--surface-card-strong);
+  .slots-count-pill {
+    font-size: 10.5px;
+    font-weight: 700;
     color: var(--accent);
-    box-shadow: 0 1px 3px rgba(10, 22, 32, 0.08);
+    background: var(--accent-soft);
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
   }
 
-  .quick-shortcuts-list,
-  .quick-shortcuts-preview {
+  .slots-quick-btns {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .slots-quick-btns button {
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--ink-secondary);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .slots-quick-btns button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .quick-slots-grid {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    max-height: 260px;
+    max-height: 290px;
     overflow-y: auto;
     padding-right: 2px;
   }
 
-  .quick-shortcut-preview-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-card-strong);
-    font-size: 11.5px;
-  }
-
-  .quick-shortcut-item {
-    display: flex;
+  .quick-slot-row {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
     align-items: center;
     gap: 8px;
-    padding: 7px 10px;
+    padding: 5px 8px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: var(--surface-card-strong);
-    font-size: 11.5px;
-    cursor: pointer;
-    transition: border-color 0.18s ease, background 0.18s ease;
   }
 
-  .quick-shortcut-item.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+  .quick-slot-row.assigned {
+    border-color: rgba(45, 98, 136, 0.38);
+    background: var(--surface-card);
   }
 
-  .quick-shortcut-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .quick-slot-row select {
+    margin: 0;
+    padding: 5px 8px;
+    font-size: 11px;
   }
 
   .quick-shortcut-key {
     font-size: 10px;
     font-weight: 700;
-    padding: 2px 7px;
+    padding: 4px 7px;
+    text-align: center;
     border-radius: var(--radius-xs);
     background: var(--accent);
     color: var(--accent-ink);
+    white-space: nowrap;
+  }
+
+  .unassigned-note {
+    margin: 0;
+    font-size: 10.8px;
+    color: var(--ink-muted);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    padding: 6px 9px;
+    border-radius: var(--radius-sm);
   }
 
   .shortcuts-actions {

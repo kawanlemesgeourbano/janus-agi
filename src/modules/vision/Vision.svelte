@@ -14,12 +14,16 @@
     deactivateVision,
     ensureVisionSetupLoaded,
     loadCityVisionTemplates,
+    refreshVisionWindows,
     saveCityVisionTemplates,
     setManualVisionValue,
-    setVisionTrackingEnabled,
+    setVisionWindowTarget,
+    switchToAutoGeosystemMode,
     visionActive,
+    visionAvailableWindows,
     visionLive,
-    visionSetup
+    visionSetup,
+    visionWindowTarget
   } from './monitor';
 
   let { city }: { city: City } = $props();
@@ -27,21 +31,33 @@
   let templates = $state<string[]>([]);
   let custom = $state<string[]>([]);
   let calibrating = $state(false);
-  let demoCapture = $state(false);
   let countdownSeconds = $state(0);
   let countdownMsg = $state('');
+  let refreshingWins = $state(false);
   let rects = $state<Box[]>([]);
   let bounds = $state<Box>([0, 0, 0, 0]);
   let source: HTMLCanvasElement | undefined;
   let modal: HTMLDialogElement | undefined = $state();
   let stageEl: HTMLDivElement | undefined = $state();
   let board: HTMLCanvasElement | undefined = $state();
-  let fileInput: HTMLInputElement | undefined = $state();
   let zoom = $state(1);
   let fitZoom = $state(1);
   let drag: number[] | undefined;
   let mounted = true;
   let wasMaximizedBeforeCalib: boolean | null = null;
+
+  let isManualMode = $derived($visionSetup?.mode === 'manual');
+
+  let cardsView = $derived(
+    ([0, 1] as const).map((kind) => {
+      const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue;
+      const isZero = kind === 0 ? $visionLive.lotZero : $visionLive.builtZero;
+      const shot = kind === 0 ? $visionLive.lotShot : $visionLive.builtShot;
+      const num = numberBR(val);
+      const textOut = preview(val, templates, kind);
+      return { kind, val, isZero, shot, num, textOut };
+    })
+  );
 
   $effect(() => {
     const loaded = loadCityVisionTemplates(city);
@@ -49,6 +65,35 @@
     custom = loaded.slice();
     ensureVisionSetupLoaded(city.id);
   });
+
+  async function loadOpenWindows() {
+    if (!tauriService.isNative || refreshingWins) return;
+    refreshingWins = true;
+    try {
+      await refreshVisionWindows();
+    } finally {
+      refreshingWins = false;
+    }
+  }
+
+  function handleWindowSelectChange(e: Event) {
+    const raw = (e.currentTarget as HTMLSelectElement).value;
+    if (raw === 'auto') {
+      setVisionWindowTarget({ selection: 'auto', hwnd: null, title: '' });
+      notify('Vision configurado para reconhecer o GeoSystem automaticamente.');
+      return;
+    }
+    const hwnd = Number(raw);
+    const found = $visionAvailableWindows.find((w) => w.hwnd === hwnd);
+    setVisionWindowTarget({
+      selection: 'window',
+      hwnd: Number.isFinite(hwnd) ? hwnd : null,
+      title: found?.title ?? ''
+    });
+    if (found) {
+      notify(`Janela selecionada: ${found.title}`);
+    }
+  }
 
   function resetBoard() {
     source = undefined;
@@ -94,7 +139,6 @@
       ctx.fillRect(...r);
       ctx.strokeRect(...r);
 
-      // Subtle corner handles for clarity
       const hs = Math.max(4, Math.round(5 / Math.max(0.5, zoom)));
       ctx.fillStyle = '#ffffff';
       for (const [cx, cy] of [
@@ -107,7 +151,7 @@
         ctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
       }
 
-      const tag = i === 0 ? '1 · Lote' : '2 · Construção';
+      const tag = i === 0 ? '1 · Lote (cima)' : '2 · Construção (baixo)';
       const fontSize = Math.max(12, Math.round(13 / Math.max(0.5, zoom)));
       ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
       const tw = ctx.measureText(tag).width + 12;
@@ -187,56 +231,37 @@
     return Math.max(0.2, Math.min(1.15, Math.min(availW / bounds[2], availH / bounds[3])));
   }
 
-  async function startCalibration(file?: File) {
-    if (calibrating) return;
+  async function startCalibration() {
+    if (calibrating || !tauriService.isNative) return;
     calibrating = true;
-    demoCapture = Boolean(file);
     rects = [];
     countdownMsg = '';
     countdownSeconds = 0;
     visionBusy.set(true);
     let opened = false;
-    logEvent('vision', file ? `Iniciando teste com imagem (${file.name})` : 'Iniciando calibração de tela');
+    logEvent('vision', 'Iniciando calibração manual de tela');
 
     try {
-      if (file) {
-        if (file.size > 16_000_000) throw Error('Escolha uma imagem de até 16 MB.');
-        const image = await createImageBitmap(file);
-        if (image.width * image.height > 17_000_000) {
-          image.close();
-          throw Error('Use uma imagem com resolução menor.');
-        }
-        source = document.createElement('canvas');
-        source.width = image.width;
-        source.height = image.height;
-        source.getContext('2d')!.drawImage(image, 0, 0);
-        image.close();
-        bounds = [0, 0, source.width, source.height];
-      } else {
-        for (let n = 2; n > 0; n--) {
-          countdownSeconds = n;
-          countdownMsg = `Capturando a tela em ${n} s… deixe Lote e Construção visíveis.`;
-          await new Promise((r) => setTimeout(r, 950));
-          if (!mounted) return;
-        }
-        countdownSeconds = 0;
-        const snap = await capture();
-        bounds = snap.bounds;
-        source = snap.canvas;
+      for (let n = 2; n > 0; n--) {
+        countdownSeconds = n;
+        countdownMsg = `Capturando a tela em ${n} s… deixe Lote e Construção visíveis.`;
+        await new Promise((r) => setTimeout(r, 950));
+        if (!mounted) return;
       }
+      countdownSeconds = 0;
+      const snap = await capture();
+      bounds = snap.bounds;
+      source = snap.canvas;
 
       if (!mounted || !source || !board || !modal) return;
 
-      // Expand Janus window to full monitor size so selecting Lote and Construção is super comfortable
-      if (tauriService.isNative) {
-        await setCompact(false).catch(() => {});
-        wasMaximizedBeforeCalib = await tauriService.isMaximized();
-        if (!wasMaximizedBeforeCalib) {
-          await tauriService.setMaximized(true).catch(() => {});
-          maximized.set(true);
-        }
-        await tauriService.showAndFocus().catch(() => {});
+      await setCompact(false).catch(() => {});
+      wasMaximizedBeforeCalib = await tauriService.isMaximized();
+      if (!wasMaximizedBeforeCalib) {
+        await tauriService.setMaximized(true).catch(() => {});
+        maximized.set(true);
       }
+      await tauriService.showAndFocus().catch(() => {});
 
       countdownMsg = '';
       board.width = source.width;
@@ -244,7 +269,6 @@
       if (!modal.open) modal.showModal();
       opened = true;
 
-      // Wait two frames so the maximized window layout has settled before fitting zoom
       await tick();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       fitZoom = computeFitZoom();
@@ -267,16 +291,11 @@
     const capturedSource = source;
     const selectedRects = $state.snapshot(rects);
     const selectedBounds = $state.snapshot(bounds);
-    const isDemo = demoCapture;
     closeCalibration();
-    logEvent('vision', `Calibração confirmada (${isDemo ? 'imagem' : 'tela'})`);
-    await applyCalibrationCrops(capturedSource, selectedRects, selectedBounds, isDemo);
+    logEvent('vision', 'Calibração manual confirmada');
+    await applyCalibrationCrops(capturedSource, selectedRects, selectedBounds);
     reactMascot('proud', 'connected');
-    notify(
-      isDemo
-        ? 'Vision ativado com a imagem de teste.'
-        : 'Lote e Construção salvos! O Vision permanecerá lendo em tempo real até você desativar.'
-    );
+    notify('Regiões de Lote e Construção salvas! O Vision permanecerá ativo.');
   }
 
   async function toggleRealtimeVision() {
@@ -287,29 +306,20 @@
       notify('Vision em tempo real desativado.');
       return;
     }
-    if (!$visionSetup) {
-      if (tauriService.isNative) {
-        await startCalibration();
-      } else {
-        fileInput?.click();
-      }
-      return;
-    }
     await activateVision();
-    logEvent('vision', 'Vision ativado em tempo real');
+    logEvent('vision', 'Vision ativado em tempo real (detecção GeoSystem / Vincular Cadastro)');
     reactMascot('proud', 'connected');
-    notify('Vision ativo em tempo real! Divergências de Lote e Construção serão ajustadas automaticamente.');
-  }
-
-  function liveOutput(kind: 0 | 1): string {
-    const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue;
-    return preview(val, templates, kind);
+    notify(
+      isManualMode
+        ? 'Vision ativo nas regiões calibradas!'
+        : 'Vision ativo! Monitorando automaticamente o GeoSystem e a tela Vincular Cadastro.'
+    );
   }
 
   async function copyLiveKind(kind: 0 | 1) {
-    const text = liveOutput(kind);
-    if (!text) return;
     const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue;
+    const text = preview(val, templates, kind);
+    if (!text) return;
     const n = numberBR(val);
     const signLabel = n && n < 0 ? 'redução' : 'aumento';
     await copyOrPasteText(text, `Vision · ${names[kind]} (${signLabel}: ${val} m²) copiado.`);
@@ -331,6 +341,7 @@
 
   onMount(() => {
     ensureVisionSetupLoaded(city.id);
+    void loadOpenWindows();
     return () => {
       mounted = false;
       if (modal?.open) closeCalibration();
@@ -355,11 +366,17 @@
             <h2>Vision</h2>
             <span class={['vision-live-pill', $visionActive ? 'on' : 'off']}>
               <span class="vision-dot" aria-hidden="true"></span>
-              {$visionActive ? ($visionLive.demo ? 'Teste ativo' : 'Ativo em tempo real') : 'Inativo'}
+              {$visionActive
+                ? $visionLive.vincularOpen
+                  ? 'Vincular Cadastro detectado'
+                  : 'Procurando Vincular Cadastro'
+                : 'Inativo'}
             </span>
           </div>
           {#if $prefs.showHelp}
-            <small>Lê Lote e Construção continuamente e ajusta as divergências automaticamente.</small>
+            <small>
+              Identifica automaticamente o GeoSystem e lê as duas Diferenças de <b>Vincular Cadastro</b> (1ª Lote · 2ª Construção).
+            </small>
           {/if}
         </div>
       </div>
@@ -374,59 +391,88 @@
       </button>
     </div>
 
+    <!-- Target Window / Automatic GeoSystem Recognition -->
+    <div class="geosystem-target-box">
+      <div class="geosystem-target-head">
+        <label class="field-label" style="margin:0;" for="vision-window-select">
+          JANELA MONITORADA (GEOSYSTEM)
+        </label>
+        <div class="geosystem-badges">
+          {#if isManualMode}
+            <span class="mode-tag manual">Área manual</span>
+          {:else}
+            <span class="mode-tag auto">Detecção automática · Vincular Cadastro</span>
+          {/if}
+        </div>
+      </div>
+
+      <div class="geosystem-select-row">
+        <select
+          id="vision-window-select"
+          aria-label="Escolher janela do GeoSystem"
+          value={$visionWindowTarget.selection === 'window' && $visionWindowTarget.hwnd
+            ? String($visionWindowTarget.hwnd)
+            : 'auto'}
+          disabled={!tauriService.isNative || calibrating}
+          onchange={handleWindowSelectChange}
+        >
+          <option value="auto">
+            Reconhecer GeoSystem automaticamente
+            {$visionAvailableWindows.some((w) => w.isGeosystem) ? ' (GeoSystem detectado ✓)' : ''}
+          </option>
+          {#each $visionAvailableWindows as win (win.hwnd)}
+            <option value={String(win.hwnd)}>
+              {win.isGeosystem ? '★ ' : ''}{win.title}{win.hasVincularCadastro ? ' · [Vincular Cadastro]' : ''}
+            </option>
+          {/each}
+        </select>
+
+        <button
+          type="button"
+          class="tool-btn"
+          disabled={!tauriService.isNative || refreshingWins}
+          title="Atualizar lista de janelas abertas"
+          onclick={() => void loadOpenWindows()}
+        >
+          {refreshingWins ? 'Lendo…' : 'Atualizar janelas'}
+        </button>
+      </div>
+    </div>
+
     <div class="vision-hero-actions">
+      {#if isManualMode}
+        <button
+          type="button"
+          class="tool-btn primary-tint"
+          disabled={calibrating || $visionBusy}
+          onclick={() => switchToAutoGeosystemMode(city.id)}
+        >
+          <span>Usar detecção automática (Vincular Cadastro)</span>
+        </button>
+      {/if}
+
       <button
         type="button"
-        class="tool-btn primary-tint"
+        class="tool-btn"
         disabled={calibrating || $visionBusy || !tauriService.isNative}
         onclick={() => void startCalibration()}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" />
         </svg>
-        <span>{$visionSetup ? 'Recalibrar na tela' : 'Calibrar na tela'}</span>
+        <span>{isManualMode ? 'Recalibrar área manual' : 'Calibrar área manual (opcional)'}</span>
       </button>
 
-      <button
-        type="button"
-        class="tool-btn"
-        disabled={calibrating || $visionBusy}
-        onclick={() => fileInput?.click()}
-      >
-        <span>Testar imagem</span>
-      </button>
-
-      {#if $visionSetup}
-        <label class="tracker-toggle" title="Procura automaticamente onde foi parar a Diferença caso a tela role ou mude de posição">
-          <input
-            type="checkbox"
-            checked={$visionSetup.track !== false}
-            onchange={(e) => setVisionTrackingEnabled((e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Tracker automático</span>
-        </label>
-
+      {#if isManualMode}
         <button
           type="button"
           class="tool-btn ghost-danger"
           disabled={calibrating || $visionBusy}
           onclick={() => clearVisionSetup(city.id)}
         >
-          <span>Limpar</span>
+          <span>Limpar área manual</span>
         </button>
       {/if}
-
-      <input
-        hidden
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        bind:this={fileInput}
-        onchange={(e) => {
-          const f = e.currentTarget.files?.[0];
-          e.currentTarget.value = '';
-          if (f) void startCalibration(f);
-        }}
-      />
     </div>
 
     {#if countdownMsg}
@@ -441,41 +487,37 @@
     {/if}
   </div>
 
-  <!-- Lote & Construção Cards -->
+  <!-- Lote (1ª Diferença - cima) & Construção (2ª Diferença - baixo) Cards -->
   <div class="vision-cards-grid">
-    {#each [0, 1] as kind (kind)}
-      {@const val = kind === 0 ? $visionLive.lotValue : $visionLive.builtValue}
-      {@const isZero = kind === 0 ? $visionLive.lotZero : $visionLive.builtZero}
-      {@const shot = kind === 0 ? $visionLive.lotShot : $visionLive.builtShot}
-      {@const tracked = kind === 0 ? $visionLive.lotTracked : $visionLive.builtTracked}
-      {@const num = numberBR(val)}
-      {@const textOut = liveOutput(kind as 0 | 1)}
-      <article class={['vision-live-card', $visionActive && 'monitoring', kind === 0 ? 'kind-lot' : 'kind-built']}>
+    {#each cardsView as card (card.kind)}
+      <article class={['vision-live-card', $visionActive && 'monitoring', card.kind === 0 ? 'kind-lot' : 'kind-built']}>
         <div class="card-head">
           <div class="card-title-group">
-            <span class={['corner-tag', kind === 0 ? 'lot' : 'built']}>{kind + 1}</span>
-            <strong>{names[kind]}</strong>
-            {#if tracked}
-              <span class="delta-badge tracked">Rastreado</span>
-            {/if}
+            <span class={['corner-tag', card.kind === 0 ? 'lot' : 'built']}>{card.kind + 1}</span>
+            <div>
+              <strong>{names[card.kind]}</strong>
+              <small class="order-caption">
+                {card.kind === 0 ? '1ª Diferença (superior)' : '2ª Diferença (inferior)'}
+              </small>
+            </div>
           </div>
-          {#if num !== null}
-            <span class={['delta-badge', num > 0 ? 'plus' : 'minus']}>
-              {num > 0 ? `+${val} m²` : `${val} m²`}
+          {#if card.num !== null}
+            <span class={['delta-badge', card.num > 0 ? 'plus' : 'minus']}>
+              {card.num > 0 ? `+${card.val} m²` : `${card.val} m²`}
             </span>
-          {:else if isZero}
+          {:else if card.isZero}
             <span class="delta-badge zero">0,00 m²</span>
           {/if}
         </div>
 
-        <div class={['crop-frame', !shot && 'empty']}>
-          {#if shot}
-            <img src={shot} alt={`Leitura ao vivo de ${names[kind]}`} />
+        <div class={['crop-frame', !card.shot && 'empty']}>
+          {#if card.shot}
+            <img src={card.shot} alt={`Leitura ao vivo de ${names[card.kind]}`} />
           {:else}
             <span>
-              {$visionSetup
-                ? 'Ative o Vision para iniciar a leitura em tempo real.'
-                : 'Clique em Calibrar na tela para marcar esta área.'}
+              {$visionActive
+                ? 'Aguardando a tela branca "Vincular Cadastro" exibir esta Diferença…'
+                : 'Ative o Vision para detectar automaticamente no GeoSystem.'}
             </span>
           {/if}
         </div>
@@ -484,23 +526,23 @@
           <span>Diferença lida (m²)</span>
           <input
             type="text"
-            placeholder={isZero ? '0,00 (sem divergência)' : 'Ex.: -42,50 ou 18,30'}
-            value={val}
+            placeholder={card.isZero ? '0,00 (sem divergência)' : 'Ex.: -42,50 ou 18,30'}
+            value={card.val}
             oninput={(e) => {
               if (!$visionActive) visionActive.set(true);
-              setManualVisionValue(kind as 0 | 1, (e.currentTarget as HTMLInputElement).value);
+              setManualVisionValue(card.kind, (e.currentTarget as HTMLInputElement).value);
             }}
           />
         </label>
 
         <div class="auto-preview-box">
-          {#if textOut}
-            <p class="preview-ready">{textOut}</p>
-          {:else if isZero}
+          {#if card.textOut}
+            <p class="preview-ready">{card.textOut}</p>
+          {:else if card.isZero}
             <p class="preview-muted">0,00 m² — nenhuma divergência de área detectada.</p>
           {:else}
             <p class="preview-muted">
-              A divergência de {names[kind].toLowerCase()} aparecerá aqui pronta automaticamente.
+              A divergência de {names[card.kind].toLowerCase()} aparecerá aqui pronta automaticamente.
             </p>
           {/if}
         </div>
@@ -508,10 +550,10 @@
         <button
           type="button"
           class="copy-direct-btn"
-          disabled={!textOut}
-          onclick={() => void copyLiveKind(kind as 0 | 1)}
+          disabled={!card.textOut}
+          onclick={() => void copyLiveKind(card.kind)}
         >
-          Copiar {names[kind]}
+          Copiar {names[card.kind]}
         </button>
       </article>
     {/each}
@@ -539,7 +581,7 @@
   </details>
 </section>
 
-<!-- Fullscreen-sized Calibration Modal with Ctrl + Scroll Zoom -->
+<!-- Fullscreen-sized Optional Manual Calibration Modal with Ctrl + Scroll Zoom -->
 <dialog
   class="calib-dialog"
   bind:this={modal}
@@ -560,9 +602,9 @@
       </span>
       <span class="calib-instruction">
         {#if rects.length === 0}
-          Arraste sobre o número de Diferença do <strong>Lote</strong>
+          Arraste sobre o número de Diferença do <strong>Lote</strong> (superior)
         {:else if rects.length === 1}
-          Agora arraste sobre o número de Diferença da <strong>Construção</strong>
+          Agora arraste sobre o número de Diferença da <strong>Construção</strong> (inferior)
         {:else}
           Tudo selecionado! Clique em <strong>Salvar e ativar</strong>.
         {/if}
@@ -598,7 +640,7 @@
         disabled={rects.length !== 2 || !validSelection(rects, bounds[2], bounds[3])}
         onclick={() => void confirmCalibration()}
       >
-        {demoCapture ? 'Ativar teste' : 'Salvar e ativar'}
+        Salvar e ativar
       </button>
     </div>
   </div>
@@ -672,6 +714,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
+    flex: 1;
   }
 
   .vision-icon-badge {
@@ -703,6 +746,62 @@
     font-size: 10.5px;
     color: var(--ink-muted);
     margin-top: 2px;
+  }
+
+  .geosystem-target-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .geosystem-target-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .geosystem-select-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .geosystem-select-row select {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+
+  .mode-tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+  }
+
+  .mode-tag.auto {
+    background: rgba(34, 139, 94, 0.14);
+    color: var(--success);
+  }
+
+  .mode-tag.manual {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .order-caption {
+    display: block;
+    font-size: 9.5px;
+    color: var(--ink-muted);
+    line-height: 1.2;
   }
 
   .vision-live-pill {
@@ -831,26 +930,6 @@
     cursor: default;
   }
 
-  .tracker-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-control);
-    background: var(--surface-card);
-    color: var(--ink-primary);
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .tracker-toggle input {
-    accent-color: var(--accent);
-    margin: 0;
-  }
-
   .countdown-banner {
     display: flex;
     align-items: center;
@@ -935,6 +1014,7 @@
     font-size: 11px;
     font-weight: 800;
     color: #fff;
+    flex-shrink: 0;
   }
 
   .corner-tag.lot {
@@ -962,8 +1042,7 @@
     color: #c2410c;
   }
 
-  .delta-badge.zero,
-  .delta-badge.tracked {
+  .delta-badge.zero {
     background: var(--surface-subtle);
     color: var(--ink-muted);
   }

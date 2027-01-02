@@ -14,6 +14,9 @@
   import ShortcutEditorModal from '../modules/dialogs/ShortcutEditorModal.svelte';
   import InfoModals from '../modules/dialogs/InfoModals.svelte';
   import OnboardingFlow from '../modules/onboarding/OnboardingFlow.svelte';
+  import TeamCallModal from '../modules/calls/TeamCallModal.svelte';
+  import IncomingCallBanner from '../modules/calls/IncomingCallBanner.svelte';
+  import { incomingCalls, initTeamCallsLifecycle } from '../modules/calls/team-calls-service';
   import type { FontRole } from '../modules/fonts/fonts';
   import { applyActiveThemeModules, installedModules } from '../modules/plugins/registry';
   import { Sound } from '../modules/avatar/sound';
@@ -72,6 +75,7 @@
   onMount(() => {
     if (rootEl) bindNavigationRoot(rootEl);
     if (!tauriService.isNative) document.body.classList.add('web-mode');
+    initTeamCallsLifecycle();
     return () => {
       bindNavigationRoot(null);
       window.clearTimeout(foldTimer);
@@ -117,8 +121,10 @@
       !$activeModal &&
       !$maximized &&
       !$visionBusy &&
+      $incomingCalls.length === 0 &&
       $activePage !== 'vision' &&
       $activePage !== 'oficina' &&
+      $activePage !== 'ajuda' &&
       $activePage !== 'plugins'
     ) {
       foldTimer = window.setTimeout(() => void setCompact(true), 180);
@@ -149,6 +155,7 @@
   class={[
     'app-root',
     $onboardingStage !== 'done' && 'onboarding-active',
+    $onboardingStage === 'welcome' && 'onboarding-welcome',
     $compact && $onboardingStage === 'done' && 'compact',
     $chatOpen && $onboardingStage === 'done' && 'chatting',
     $prefs.smartTransparency && 'smart-transparency',
@@ -197,6 +204,7 @@
     {/if}
     <ResizeHandles />
     <Notifications />
+    <IncomingCallBanner />
   </main>
 
   <SettingsModal
@@ -212,6 +220,7 @@
   <ProjectEditorModal />
   <CategoryPickerModal />
   <ShortcutEditorModal />
+  <TeamCallModal />
   <InfoModals />
 </div>
 

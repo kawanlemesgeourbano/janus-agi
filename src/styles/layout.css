@@ -9,6 +9,16 @@
 .app-root {
   width: 100%;
   height: 100%;
+  opacity: var(--opacity, 1);
+  transition: opacity 0.16s ease;
+}
+
+.app-root.smart-transparency:not(:hover):not(:focus-within):not(.onboarding-welcome) {
+  opacity: calc(var(--opacity, 1) * 0.93);
+}
+
+.app-root.onboarding-welcome {
+  opacity: 1;
 }
 
 .shell {
@@ -16,30 +26,13 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: rgba(var(--paper-rgb), var(--opacity));
-  border: 1px solid rgba(var(--border-shell-rgb), var(--opacity));
+  background: rgb(var(--paper-rgb));
+  border: 1px solid rgb(var(--border-shell-rgb));
   border-radius: var(--radius-shell);
   overflow: hidden;
-  box-shadow: 0 6px 22px rgba(10, 22, 32, calc(var(--opacity) * 0.16));
+  box-shadow: 0 6px 22px rgba(10, 22, 32, calc(var(--opacity, 1) * 0.16));
   position: relative;
   transition: border-radius 0.2s ease, background 0.22s ease;
-}
-
-.smart-transparency .shell {
-  background: rgba(var(--paper-rgb), calc(var(--opacity) * 0.92));
-}
-
-.smart-transparency:hover .shell,
-.smart-transparency:focus-within .shell {
-  background: rgba(var(--paper-rgb), var(--opacity));
-}
-
-/* Keep welcome & onboarding background completely consistent even when mouse leaves */
-.onboarding-active .shell,
-.onboarding-active.smart-transparency .shell,
-.onboarding-active.smart-transparency:hover .shell {
-  background: rgb(var(--paper-rgb)) !important;
-  border-color: rgb(var(--border-shell-rgb)) !important;
 }
 
 .picking .shell {

@@ -36,6 +36,12 @@
     activeModal.set('project-editor');
     reactMascot('curious', 'open');
   }
+
+  function openTeamCalls() {
+    Sound.play('navigate');
+    activeModal.set('team-call');
+    reactMascot('wave', 'open');
+  }
 </script>
 
 <aside class="sidebar" aria-label="Navegação lateral do Janus">
@@ -101,6 +107,25 @@
   </div>
 
   <nav class="sidebar-nav" aria-label="Menus do projeto">
+    {#if $prefs.showVision}
+      <button
+        type="button"
+        class={['sidebar-nav-btn', $activePage === 'vision' && 'active', $visionActive && 'vision-live-nav']}
+        onclick={() => showPage('vision')}
+      >
+        <span class="nav-item-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>Vision</span>
+        </span>
+        {#if $visionActive}
+          <span class="pill-count vision-on">ON</span>
+        {/if}
+      </button>
+    {/if}
+
     {#if $prefs.showDivergences}
       <button
         type="button"
@@ -148,18 +173,16 @@
       </button>
     {/if}
 
-    {#if $prefs.showVision}
-      <button type="button" class={['sidebar-nav-btn', $activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>
+    {#if $prefs.showAjuda}
+      <button type="button" class={['sidebar-nav-btn', $activePage === 'ajuda' && 'active']} onclick={() => showPage('ajuda')}>
         <span class="nav-item-label">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
-            <circle cx="12" cy="12" r="3" />
+            <circle cx="12" cy="12" r="10" />
+            <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4" />
+            <path d="M12 17.5h.01" />
           </svg>
-          <span>Vision</span>
+          <span>Ajuda</span>
         </span>
-        {#if $visionActive}
-          <span class="pill-count vision-on">ON</span>
-        {/if}
       </button>
     {/if}
 
@@ -197,6 +220,21 @@
         <span class="pill-count">{$janusAiStatus.sidecar.running ? 'ON' : 'Geo'}</span>
       </button>
     {/if}
+
+    <button
+      type="button"
+      class="sidebar-nav-btn call-nav-btn"
+      title={$prefs.showHelp ? 'Chamar usuário da Gerência, Atendimento Externo ou CQ' : undefined}
+      onclick={openTeamCalls}
+    >
+      <span class="nav-item-label">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+        </svg>
+        <span>Chamar</span>
+      </span>
+    </button>
 
     <button
       type="button"
@@ -240,5 +278,9 @@
   .pill-count.vision-on {
     background: rgba(34, 139, 94, 0.18);
     color: var(--success);
+  }
+
+  .vision-live-nav:not(.active) {
+    border-color: rgba(34, 139, 94, 0.3);
   }
 </style>

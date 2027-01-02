@@ -14,8 +14,16 @@
     type FontPreset,
     type SettingsSection
   } from '../../app/config';
+  import { projectLabel } from '../../models/project-ui.mjs';
+  import {
+    QUICK_SHORTCUT_KEYS,
+    applyQuickSlotsToBindings,
+    assignQuickSlot,
+    buildQuickSlotsFromBindings
+  } from '../../models/divergence-order.mjs';
   import { installedModules } from '../plugins/registry';
   import {
+    activeCity,
     activeModal,
     activePage,
     aiBusy,
@@ -23,6 +31,7 @@
     authUser,
     configureAppShortcuts,
     connectedAgent,
+    groups,
     janusAiStatus,
     notify,
     openLoginScreen,
@@ -323,6 +332,71 @@
     confirmResetModalOpen = false;
     void resetAllPreferences();
   }
+
+  let activeCategoryNames = $derived($groups.map((g) => g.name));
+  let prefixDisplayLabel = $derived($prefs.prefix === 'Alt+Shift' ? 'Alt + Shift' : 'Ctrl + Shift');
+  let activeQuickSlots = $derived(
+    buildQuickSlotsFromBindings(
+      activeCategoryNames,
+      $prefs.bindings[$prefs.city] ?? {},
+      $prefs.prefix
+    ) as Record<string, string>
+  );
+
+  async function assignSettingsQuickSlot(slotKey: string, categoryName: string) {
+    if (!$prefs.city) return;
+    const nextSlots = assignQuickSlot(activeQuickSlots, slotKey, categoryName) as Record<string, string>;
+    updatePrefs((p) => {
+      p.bindings[p.city] = applyQuickSlotsToBindings(
+        activeCategoryNames,
+        nextSlots,
+        p.prefix,
+        p.bindings[p.city] ?? {},
+        true
+      ) as Record<string, string>;
+    });
+    reactMascot('wink', 'toggle');
+    await configureAppShortcuts();
+  }
+
+  async function fillFirstTenQuickSlots() {
+    if (!$prefs.city) return;
+    const nextSlots: Record<string, string> = Object.fromEntries(
+      QUICK_SHORTCUT_KEYS.map((k: string) => [k, ''])
+    );
+    activeCategoryNames.slice(0, 10).forEach((cat, idx) => {
+      nextSlots[QUICK_SHORTCUT_KEYS[idx]] = cat;
+    });
+    updatePrefs((p) => {
+      p.bindings[p.city] = applyQuickSlotsToBindings(
+        activeCategoryNames,
+        nextSlots,
+        p.prefix,
+        p.bindings[p.city] ?? {},
+        true
+      ) as Record<string, string>;
+    });
+    reactMascot('happy', 'toggle');
+    await configureAppShortcuts();
+  }
+
+  async function clearAllQuickShortcuts() {
+    if (!$prefs.city) return;
+    const emptySlots: Record<string, string> = Object.fromEntries(
+      QUICK_SHORTCUT_KEYS.map((k: string) => [k, ''])
+    );
+    updatePrefs((p) => {
+      p.bindings[p.city] = applyQuickSlotsToBindings(
+        activeCategoryNames,
+        emptySlots,
+        p.prefix,
+        p.bindings[p.city] ?? {},
+        false
+      ) as Record<string, string>;
+    });
+    reactMascot('wink', 'toggle');
+    await configureAppShortcuts();
+  }
 </script>
 
 <Modal
@@ -541,6 +615,25 @@
           <div class="clean-toggles-group">
             <label class="toggle">
               <span>
+                <strong>Vision</strong>
+                {#if $prefs.showHelp}
+                  <small>Leitura automática de lote e construção no GeoSystem (Vincular Cadastro).</small>
+                {/if}
+              </span>
+              <input
+                type="checkbox"
+                checked={$prefs.showVision}
+                onchange={(e) => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  updatePrefs((p) => {
+                    p.showVision = checked;
+                  });
+                  if (!checked && $activePage === 'vision') showPage('divergences');
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <span>
                 <strong>Divergências</strong>
                 {#if $prefs.showHelp}
                   <small>Lista e filtro das divergências do projeto.</small>
@@ -579,7 +672,7 @@
               <span>
                 <strong>Check</strong>
                 {#if $prefs.showHelp}
-                  <small>Auditoria de CSV e consulta de manuais.</small>
+                  <small>Auditoria de CSV, relatórios PDF e Panorama do projeto.</small>
                 {/if}
               </span>
               <input
@@ -596,20 +689,20 @@
             </label>
             <label class="toggle">
               <span>
-                <strong>Vision</strong>
+                <strong>Ajuda</strong>
                 {#if $prefs.showHelp}
-                  <small>Leitura em tempo real de lote e construção na tela.</small>
+                  <small>Busca inteligente de dúvidas, exemplos práticos e casos de construção.</small>
                 {/if}
               </span>
               <input
                 type="checkbox"
-                checked={$prefs.showVision}
+                checked={$prefs.showAjuda}
                 onchange={(e) => {
                   const checked = (e.currentTarget as HTMLInputElement).checked;
                   updatePrefs((p) => {
-                    p.showVision = checked;
+                    p.showAjuda = checked;
                   });
-                  if (!checked && $activePage === 'vision') showPage('divergences');
+                  if (!checked && $activePage === 'ajuda') showPage('divergences');
                 }}
               />
             </label>
@@ -889,6 +982,45 @@
 
           {#if $shortcutError}
             <p class="error" role="alert">{$shortcutError}</p>
+          {/if}
+        </Card>
+
+        <Card
+          title="Atalhos rápidos por divergência (1 a 0)"
+          badge={$activeCity.name ? projectLabel($activeCity.name) : 'Sem projeto'}
+          description={$prefs.showHelp
+            ? 'Escolha rapidamente qual divergência corresponde a cada atalho numérico. Divergências sem atalho continuam aparecendo na lista.'
+            : ''}
+        >
+          {#if !$groups.length}
+            <p class="small" style="margin:0;">Cadastre ou selecione um projeto com divergências para mapear os atalhos.</p>
+          {:else}
+            <div class="settings-quick-toolbar">
+              <button type="button" onclick={() => void fillFirstTenQuickSlots()}>
+                Preencher 10 primeiras
+              </button>
+              <button type="button" onclick={() => void clearAllQuickShortcuts()}>
+                Limpar todos
+              </button>
+            </div>
+            <div class="settings-quick-slots">
+              {#each QUICK_SHORTCUT_KEYS as slotKey (slotKey)}
+                <div class={['settings-quick-row', Boolean(activeQuickSlots[slotKey]) && 'assigned']}>
+                  <kbd class="settings-quick-kbd">{prefixDisplayLabel} + {slotKey}</kbd>
+                  <select
+                    aria-label={`Divergência do atalho ${prefixDisplayLabel} + ${slotKey}`}
+                    value={activeQuickSlots[slotKey] || ''}
+                    onchange={(e) =>
+                      void assignSettingsQuickSlot(slotKey, (e.currentTarget as HTMLSelectElement).value)}
+                  >
+                    <option value="">— Sem atalho —</option>
+                    {#each $groups as g (g.id)}
+                      <option value={g.name}>{g.number}. {g.name}</option>
+                    {/each}
+                  </select>
+                </div>
+              {/each}
+            </div>
           {/if}
         </Card>
 
@@ -1495,5 +1627,68 @@
     border-color: #1e5288;
     color: #1e5288;
     transform: translateY(-1px);
+  }
+
+  .settings-quick-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 7px;
+  }
+
+  .settings-quick-toolbar button {
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--ink-secondary);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .settings-quick-toolbar button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .settings-quick-slots {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .settings-quick-row {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+  }
+
+  .settings-quick-row.assigned {
+    border-color: rgba(45, 98, 136, 0.35);
+    background: var(--surface-card);
+  }
+
+  .settings-quick-row select {
+    margin: 0;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .settings-quick-kbd {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 4px 6px;
+    text-align: center;
+    border-radius: var(--radius-xs);
+    background: var(--accent);
+    color: var(--accent-ink);
+    white-space: nowrap;
   }
 </style>

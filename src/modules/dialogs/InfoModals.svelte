@@ -49,8 +49,8 @@
   onclose={() => activeModal.set(null)}
 >
   <p style="font-size:12px;line-height:1.85;color:var(--ink-secondary);margin:0 0 12px;">
-    O Janus é um assistente corporativo desenvolvido para otimizar e modernizar o fluxo de trabalho nos setores de
-    cadastramento imobiliário da GI Geotecnologia. Projetado como uma solução centralizada, o software acelera o
+    O Janus é um assistente de geoprocessamento e cadastro imobiliário desenvolvido para otimizar e modernizar o fluxo
+    de trabalho nos setores técnicos da GI Geotecnologia. Projetado como uma solução centralizada, o software acelera o
     tratamento de divergências e agiliza a consulta de parâmetros, operando em conjunto com agentes inteligentes que
     automatizam e dão suporte à execução das demandas operacionais.
   </p>

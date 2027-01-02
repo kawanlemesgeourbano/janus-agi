@@ -1,13 +1,14 @@
 <script lang="ts">
-  import Vision from "../../modules/vision/Vision.svelte";
-  import { deactivateVision, formatDivergenceWithVision, visionActive, visionLive } from "../../modules/vision/monitor";
-  import {activeCity as visionCity} from "../../app/state";
-  import Oficina from "../../modules/oficina/Oficina.svelte";
-  import { directText } from '../../models/model.mjs';
+  import Vision from '../../modules/vision/Vision.svelte';
+  import Ajuda from '../../modules/ajuda/Ajuda.svelte';
+  import { deactivateVision, formatDivergenceWithVision, visionActive, visionLive } from '../../modules/vision/monitor';
+  import { activeCity as visionCity } from '../../app/state';
+  import Oficina from '../../modules/oficina/Oficina.svelte';
   import { shortcutText } from '../../models/import-model.mjs';
   import { guidanceTokens } from '../../models/guidance-format.mjs';
   import { parameterLabel, projectLabel } from '../../models/project-ui.mjs';
   import { agentLabel } from '../../models/interaction-model.mjs';
+  import { moveCategoryInItems } from '../../models/divergence-order.mjs';
   import Button from '../common/Button.svelte';
   import PluginsView from '../../modules/plugins/PluginsView.svelte';
   import { activePluginPanels } from '../../modules/plugins/registry';
@@ -37,11 +38,13 @@
     guidanceMenuData,
     janusAiStatus,
     keyIssues,
+    notify,
     prefs,
     projectEditorMode,
     query,
     radialLayout,
     reactMascot,
+    saveActiveProjectItems,
     searchOpen,
     searchOverride,
     setAllGroupsCollapsed,
@@ -73,6 +76,15 @@
     onModuleRemove: (id: string) => void;
   } = $props();
 
+  let quickAddOpen = $state(false);
+  let quickAddCategoryMode = $state<'existing' | 'new'>('existing');
+  let quickAddSelectedCategory = $state('');
+  let quickAddNewCategory = $state('');
+  let quickAddText = $state('');
+  let organizeMode = $state(false);
+  let dragGroupIndex = $state<number | null>(null);
+  let dragOverGroupIndex = $state<number | null>(null);
+
   let allCollapsed = $derived(
     $groupedVisibleDivergences.length > 0 &&
       $groupedVisibleDivergences.every((g) => Boolean($collapsedGroups[g.id]))
@@ -88,8 +100,11 @@
     !$searchOverride &&
       $activePage !== 'plugins' &&
       !activeModulePanel &&
+      !$prefs.showVision &&
       !$prefs.showDivergences &&
-      !$prefs.showParameters
+      !$prefs.showParameters &&
+      !$prefs.showOficina &&
+      !$prefs.showAjuda
   );
 
   function handleCityChange(e: Event) {
@@ -98,6 +113,8 @@
       p.city = id;
     });
     resetProjectFilters();
+    quickAddOpen = false;
+    organizeMode = false;
     reactMascot('scanning', 'scan');
     void configureAppShortcuts();
   }
@@ -149,6 +166,79 @@
     reactMascot('idea', 'idea');
   }
 
+  function openTeamCalls() {
+    Sound.play('navigate');
+    activeModal.set('team-call');
+    reactMascot('wave', 'open');
+  }
+
+  function toggleQuickAdd() {
+    quickAddOpen = !quickAddOpen;
+    if (quickAddOpen) {
+      if ($categoriesList.length > 0) {
+        quickAddCategoryMode = 'existing';
+        quickAddSelectedCategory = $categoryFilter || $categoriesList[0] || '';
+      } else {
+        quickAddCategoryMode = 'new';
+      }
+      quickAddNewCategory = '';
+      quickAddText = '';
+    }
+    Sound.play('toggle');
+  }
+
+  async function submitQuickAddDivergence() {
+    const category = (
+      quickAddCategoryMode === 'new' || !$categoriesList.length
+        ? quickAddNewCategory
+        : quickAddSelectedCategory
+    ).trim();
+    const text = quickAddText.trim();
+    if (!category || !text) {
+      notify('Informe a categoria e o texto da divergência.', true);
+      return;
+    }
+    const newItem: Item = {
+      key: `custom-${Date.now()}`,
+      category,
+      text
+    };
+    // Insert right after the last item of the same category if it exists, otherwise at the end
+    const currentItems = [...$activeCity.items];
+    let lastSameCatIdx = -1;
+    currentItems.forEach((it, idx) => {
+      if (it.category === category) lastSameCatIdx = idx;
+    });
+    if (lastSameCatIdx >= 0) {
+      currentItems.splice(lastSameCatIdx + 1, 0, newItem);
+    } else {
+      currentItems.push(newItem);
+    }
+    await saveActiveProjectItems(currentItems, `Divergência adicionada em "${category}".`);
+    quickAddText = '';
+    quickAddOpen = false;
+    reactMascot('proud', 'save');
+  }
+
+  async function removeSingleDivergenceItem(itemKey: string) {
+    const nextItems = $activeCity.items.filter((i) => i.key !== itemKey);
+    await saveActiveProjectItems(nextItems, 'Divergência removida.');
+    reactMascot('wink', 'toggle');
+  }
+
+  async function removeEntireDivergenceCategory(categoryName: string) {
+    const nextItems = $activeCity.items.filter((i) => i.category !== categoryName);
+    await saveActiveProjectItems(nextItems, `Categoria "${categoryName}" removida.`);
+    reactMascot('wink', 'toggle');
+  }
+
+  async function reorderCategoryOnMainScreen(fromGroupIndex: number, toGroupIndex: number) {
+    if (fromGroupIndex === toGroupIndex || toGroupIndex < 0 || toGroupIndex >= $groups.length) return;
+    const nextItems = moveCategoryInItems($activeCity.items, fromGroupIndex, toGroupIndex, false) as Item[];
+    await saveActiveProjectItems(nextItems);
+    Sound.play('navigate');
+  }
+
   function itemPosition(items: Item[], key: string): number {
     return items.findIndex((i) => i.key === key) + 1;
   }
@@ -163,87 +253,96 @@
 
   <!-- Narrow/Medium project selector, sector selector & tabs (Sidebar hosts these on wide viewports) -->
   {#if $activePage !== 'plugins'}
-    {#if $activePage !== 'oficina' && $activePage !== 'vision'}
-    <div class="mobile-only-controls">
-      <div class="city-row">
-        <label class="field-label" style="margin:0" for="city">PROJETO ATIVO</label>
+    {#if $activePage !== 'oficina' && $activePage !== 'vision' && $activePage !== 'ajuda'}
+      <div class="mobile-only-controls">
+        <div class="city-row">
+          <label class="field-label" style="margin:0" for="city">PROJETO ATIVO</label>
+          <button
+            type="button"
+            id="open-ai"
+            class="local"
+            title={$prefs.showHelp
+              ? $connectedAgent
+                ? `${$connectedAgent.provider} · ${$connectedAgent.model}`
+                : 'Configurar agente IA'
+              : undefined}
+            onclick={() => openSettings('agent')}
+          >
+            <i></i>
+            <span id="ai-badge">{$connectedAgent ? agentLabel($connectedAgent) : 'Local'}</span>
+          </button>
+        </div>
+
+        <div class="city-select">
+          <div class="project-select-wrap">
+            <select
+              id="city"
+              aria-label="Projeto ativo"
+              value={$prefs.city}
+              disabled={!$catalog.length}
+              onchange={handleCityChange}
+            >
+              {#if !$catalog.length}
+                <option value="">Nenhum projeto cadastrado</option>
+              {:else}
+                {#each $catalog as item (item.id)}
+                  <option value={item.id}>{projectLabel(item.name)}</option>
+                {/each}
+              {/if}
+            </select>
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
+          </div>
+          <Button
+            id="edit-city"
+            variant="secondary"
+            style="padding:0;width:34px;flex-shrink:0;"
+            disabled={!$catalog.length}
+            aria-label="Editar projeto ativo"
+            title={$prefs.showHelp ? 'Editar projeto ativo' : undefined}
+            onclick={() => openProjectModal(true)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m15 4 5 5M4 20l4-1L20 7a2 2 0 0 0-5-5L3 14l-1 6z" />
+            </svg>
+          </Button>
+          <Button
+            id="add-city"
+            variant="secondary"
+            style="padding:0;width:34px;flex-shrink:0;font-size:19px;"
+            aria-label="Adicionar projeto ou importar PDF"
+            title={$prefs.showHelp ? 'Adicionar projeto ou importar PDF' : undefined}
+            onclick={() => openProjectModal(false)}
+          >
+            +
+          </Button>
+        </div>
+      </div>
+
+      <div class="intro">
+        <h2 id="greeting">{$currentGreeting.title}</h2>
+        <p
+          id="day-message"
+          title={$prefs.showHelp
+            ? $currentGreeting.isAi
+              ? 'Recepção criada pelo seu agente IA'
+              : 'Recepção local do Janus'
+            : undefined}
+        >
+          {$currentGreeting.message}
+        </p>
+      </div>
+    {/if}
+
+    <nav class="tabs mobile-only-controls" aria-label="Menus do projeto">
+      {#if $prefs.showVision}
         <button
           type="button"
-          id="open-ai"
-          class="local"
-          title={$prefs.showHelp
-            ? $connectedAgent
-              ? `${$connectedAgent.provider} · ${$connectedAgent.model}`
-              : 'Configurar agente IA'
-            : undefined}
-          onclick={() => openSettings('agent')}
+          class={[$activePage === 'vision' && 'active']}
+          onclick={() => showPage('vision')}
         >
-          <i></i>
-          <span id="ai-badge">{$connectedAgent ? agentLabel($connectedAgent) : 'Local'}</span>
+          Vision {#if $visionActive}<span>ON</span>{/if}
         </button>
-      </div>
-
-      <div class="city-select">
-        <div class="project-select-wrap">
-          <select
-            id="city"
-            aria-label="Projeto ativo"
-            value={$prefs.city}
-            disabled={!$catalog.length}
-            onchange={handleCityChange}
-          >
-            {#if !$catalog.length}
-              <option value="">Nenhum projeto cadastrado</option>
-            {:else}
-              {#each $catalog as item (item.id)}
-                <option value={item.id}>{projectLabel(item.name)}</option>
-              {/each}
-            {/if}
-          </select>
-          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
-        </div>
-        <Button
-          id="edit-city"
-          variant="secondary"
-          style="padding:0;width:34px;flex-shrink:0;"
-          disabled={!$catalog.length}
-          aria-label="Editar projeto ativo"
-          title={$prefs.showHelp ? 'Editar projeto ativo' : undefined}
-          onclick={() => openProjectModal(true)}
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="m15 4 5 5M4 20l4-1L20 7a2 2 0 0 0-5-5L3 14l-1 6z" />
-          </svg>
-        </Button>
-        <Button
-          id="add-city"
-          variant="secondary"
-          style="padding:0;width:34px;flex-shrink:0;font-size:19px;"
-          aria-label="Adicionar projeto ou importar PDF"
-          title={$prefs.showHelp ? 'Adicionar projeto ou importar PDF' : undefined}
-          onclick={() => openProjectModal(false)}
-        >
-          +
-        </Button>
-      </div>
-    </div>
-
-    <div class="intro">
-      <h2 id="greeting">{$currentGreeting.title}</h2>
-      <p
-        id="day-message"
-        title={$prefs.showHelp
-          ? $currentGreeting.isAi
-            ? 'Recepção criada pelo seu agente IA'
-            : 'Recepção local do Janus'
-          : undefined}
-      >
-        {$currentGreeting.message}
-      </p>
-    </div>
-
-    {/if}
-    <nav class="tabs mobile-only-controls"  aria-label="Menus do projeto">
+      {/if}
       {#if $prefs.showDivergences}
         <button
           id="all"
@@ -268,11 +367,13 @@
         </button>
       {/if}
       {#if $prefs.showOficina}
-        <button type="button" class={[$activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>Check</button>
+        <button type="button" class={[$activePage === 'oficina' && 'active']} onclick={() => showPage('oficina')}>
+          Check
+        </button>
       {/if}
-      {#if $prefs.showVision}
-        <button type="button" class={[$activePage === 'vision' && 'active']} onclick={() => showPage('vision')}>
-          Vision {#if $visionActive}<span>ON</span>{/if}
+      {#if $prefs.showAjuda}
+        <button type="button" class={[$activePage === 'ajuda' && 'active']} onclick={() => showPage('ajuda')}>
+          Ajuda
         </button>
       {/if}
       {#each $activePluginPanels as panel (panel.id)}
@@ -290,6 +391,19 @@
         </button>
       {/if}
       <div class="project-tools">
+        <button
+          type="button"
+          class="plugins-launch call-launch-btn"
+          aria-label="Chamar colega de equipe"
+          title={$prefs.showHelp ? 'Chamar Gerência, Atendimento Externo ou CQ' : undefined}
+          onclick={openTeamCalls}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <span>Chamar</span>
+        </button>
         <button
           id="plugins-tab"
           type="button"
@@ -327,10 +441,10 @@
             <span class="vision-strip-dot" aria-hidden="true"></span>
             <strong>Vision ativo</strong>
             <span class="vision-strip-chip">
-              Lote: <b>{$visionLive.lotValue ? `${$visionLive.lotValue} m²` : $visionLive.lotZero ? '0,00 m²' : 'lendo…'}</b>
+              Lote: <b>{$visionLive.lotValue ? `${$visionLive.lotValue} m²` : $visionLive.lotZero ? '0,00 m²' : 'aguardando Vincular Cadastro…'}</b>
             </span>
             <span class="vision-strip-chip">
-              Construção: <b>{$visionLive.builtValue ? `${$visionLive.builtValue} m²` : $visionLive.builtZero ? '0,00 m²' : 'lendo…'}</b>
+              Construção: <b>{$visionLive.builtValue ? `${$visionLive.builtValue} m²` : $visionLive.builtZero ? '0,00 m²' : 'aguardando…'}</b>
             </span>
           </div>
           <div class="vision-strip-actions">
@@ -339,6 +453,7 @@
           </div>
         </div>
       {/if}
+
       <div class="radial-div-toolbar" aria-label="Controles de divergências no menu circular">
         <div class="radial-div-row">
           <select
@@ -440,6 +555,35 @@
         </select>
 
         <div class="filter-actions">
+          <button
+            type="button"
+            class={['fold-toggle-btn', quickAddOpen && 'active-tool-chip']}
+            aria-label="Adicionar divergência na tela inicial"
+            title={$prefs.showHelp ? 'Adicionar nova divergência neste projeto' : undefined}
+            onclick={toggleQuickAdd}
+          >
+            <span>+ Divergência</span>
+          </button>
+
+          {#if $groups.length > 0}
+            <button
+              type="button"
+              class={['fold-toggle-btn', organizeMode && 'active-tool-chip']}
+              aria-label="Organizar ou remover divergências"
+              title={$prefs.showHelp ? 'Arrastar para reordenar ou remover divergências' : undefined}
+              onclick={() => {
+                organizeMode = !organizeMode;
+                if (organizeMode) {
+                  query.set('');
+                  categoryFilter.set('');
+                }
+                Sound.play('toggle');
+              }}
+            >
+              <span>{organizeMode ? 'Concluir' : 'Editar'}</span>
+            </button>
+          {/if}
+
           {#if $groupedVisibleDivergences.length > 0}
             <button
               type="button"
@@ -489,6 +633,70 @@
         </div>
       </div>
 
+      {#if quickAddOpen}
+        <div class="quick-div-panel animate-fade-up" role="region" aria-label="Adicionar divergência">
+          <div class="quick-div-top">
+            <strong>Nova divergência em {projectLabel($activeCity.name || 'Projeto Local')}</strong>
+            {#if $categoriesList.length > 0}
+              <div class="quick-cat-switch">
+                <button
+                  type="button"
+                  class={[quickAddCategoryMode === 'existing' && 'active']}
+                  onclick={() => (quickAddCategoryMode = 'existing')}
+                >
+                  Categoria existente
+                </button>
+                <button
+                  type="button"
+                  class={[quickAddCategoryMode === 'new' && 'active']}
+                  onclick={() => (quickAddCategoryMode = 'new')}
+                >
+                  Nova categoria
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          {#if quickAddCategoryMode === 'existing' && $categoriesList.length > 0}
+            <select aria-label="Escolher categoria" bind:value={quickAddSelectedCategory}>
+              {#each $categoriesList as cat (cat)}
+                <option value={cat}>{cat}</option>
+              {/each}
+            </select>
+          {:else}
+            <input
+              maxlength="120"
+              placeholder="Nome da nova categoria (ex.: Área construída divergente)"
+              aria-label="Nome da nova categoria"
+              bind:value={quickAddNewCategory}
+            />
+          {/if}
+
+          <textarea
+            rows="2"
+            maxlength="4000"
+            placeholder="Texto da divergência para copiar/colar…"
+            aria-label="Texto da divergência"
+            bind:value={quickAddText}
+          ></textarea>
+
+          <div class="quick-div-actions">
+            <Button variant="secondary" style="width:auto;padding:5px 11px;font-size:11px;" onclick={() => (quickAddOpen = false)}>
+              Cancelar
+            </Button>
+            <Button variant="primary" style="width:auto;padding:5px 13px;font-size:11px;" onclick={() => void submitQuickAddDivergence()}>
+              Adicionar divergência
+            </Button>
+          </div>
+        </div>
+      {/if}
+
+      {#if organizeMode}
+        <div class="organize-banner" role="status">
+          <span>⠿ Arraste as categorias para mudar a ordem e numeração, ou clique em <b>×</b> para remover.</span>
+        </div>
+      {/if}
+
       {#if $activeCity.documentText}
         <button id="city-guide" type="button" class="guide-link" onclick={openDocumentGuide}>
           Ver orientações do PDF
@@ -500,13 +708,46 @@
           <p class="empty">
             {$activeCity.items.length
               ? 'Nenhum texto encontrado.'
-              : 'Nenhum projeto cadastrado. Use o botão + para criar um projeto ou importar seu PDF.'}
+              : 'Nenhuma divergência cadastrada. Use "+ Divergência" acima ou o botão + para importar um PDF.'}
           </p>
         {:else}
-          {#each $groupedVisibleDivergences as g (g.id)}
+          {#each $groupedVisibleDivergences as g, gIdx (g.id)}
             <section
-              class={['divergence-group', !$collapsedGroups[g.id] && 'expanded']}
+              class={[
+                'divergence-group',
+                !$collapsedGroups[g.id] && 'expanded',
+                organizeMode && 'organize-card',
+                dragGroupIndex === gIdx && 'is-dragging',
+                dragOverGroupIndex === gIdx && dragGroupIndex !== gIdx && 'is-drag-over'
+              ]}
               aria-label={`${g.number}. ${g.name}`}
+              draggable={organizeMode ? 'true' : undefined}
+              ondragstart={(e) => {
+                if (!organizeMode) return;
+                dragGroupIndex = gIdx;
+                e.dataTransfer?.setData('text/plain', String(gIdx));
+              }}
+              ondragover={(e) => {
+                if (!organizeMode) return;
+                e.preventDefault();
+                dragOverGroupIndex = gIdx;
+              }}
+              ondragleave={() => {
+                if (dragOverGroupIndex === gIdx) dragOverGroupIndex = null;
+              }}
+              ondrop={(e) => {
+                if (!organizeMode) return;
+                e.preventDefault();
+                if (dragGroupIndex !== null && dragGroupIndex !== gIdx) {
+                  void reorderCategoryOnMainScreen(dragGroupIndex, gIdx);
+                }
+                dragGroupIndex = null;
+                dragOverGroupIndex = null;
+              }}
+              ondragend={() => {
+                dragGroupIndex = null;
+                dragOverGroupIndex = null;
+              }}
             >
               <div class="group-heading">
                 <button
@@ -515,6 +756,9 @@
                   aria-expanded={!$collapsedGroups[g.id]}
                   onclick={() => toggleGroupCollapsed(g.id)}
                 >
+                  {#if organizeMode}
+                    <span class="main-drag-grip" aria-hidden="true">⠿</span>
+                  {/if}
                   <svg class="group-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="m4 6 4 4 4-4" />
                   </svg>
@@ -522,45 +766,88 @@
                   <span class="group-count-badge">{g.visibleItems.length}</span>
                 </button>
 
-                <button
-                  type="button"
-                  class={['shortcut-chip', (Boolean($keyIssues[g.id]) || !$prefs.shortcuts) && 'unavailable']}
-                  aria-label={`Atalho da categoria ${g.name}`}
-                  title={$prefs.showHelp ? $keyIssues[g.id] || 'Alterar atalho desta categoria' : undefined}
-                  onclick={() => openShortcutEditor(g.items[0])}
-                >
-                  {shortcutText(getGroupShortcut(g.name))}
-                </button>
+                {#if organizeMode}
+                  <div class="main-organize-btns">
+                    <button
+                      type="button"
+                      disabled={gIdx === 0}
+                      aria-label={`Subir ${g.name}`}
+                      onclick={() => void reorderCategoryOnMainScreen(gIdx, gIdx - 1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gIdx === $groupedVisibleDivergences.length - 1}
+                      aria-label={`Descer ${g.name}`}
+                      onclick={() => void reorderCategoryOnMainScreen(gIdx, gIdx + 1)}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      class="org-del"
+                      aria-label={`Remover categoria ${g.name}`}
+                      title="Remover categoria inteira"
+                      onclick={() => void removeEntireDivergenceCategory(g.name)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                {:else}
+                  <button
+                    type="button"
+                    class={['shortcut-chip', (Boolean($keyIssues[g.id]) || !$prefs.shortcuts) && 'unavailable']}
+                    aria-label={`Atalho da categoria ${g.name}`}
+                    title={$prefs.showHelp ? $keyIssues[g.id] || 'Alterar atalho desta categoria' : undefined}
+                    onclick={() => openShortcutEditor(g.items[0])}
+                  >
+                    {shortcutText(getGroupShortcut(g.name))}
+                  </button>
 
-                <button
-                  type="button"
-                  class="guidance-document"
-                  aria-label={`Orientações: ${g.number}. ${g.name}`}
-                  title={$prefs.showHelp ? 'Ver orientações' : undefined}
-                  onclick={() => openCategoryGuidance(g.name)}
-                >
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6" />
-                  </svg>
-                </button>
+                  <button
+                    type="button"
+                    class="guidance-document"
+                    aria-label={`Orientações: ${g.number}. ${g.name}`}
+                    title={$prefs.showHelp ? 'Ver orientações' : undefined}
+                    onclick={() => openCategoryGuidance(g.name)}
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6" />
+                    </svg>
+                  </button>
+                {/if}
               </div>
 
               {#if !$collapsedGroups[g.id]}
                 <div class="group-items animate-fade-up">
                   {#each g.visibleItems as item (item.key)}
                     {@const view = formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive)}
-                    <button
-                      type="button"
-                      class={['sub-divergence', view.adjusted && 'vision-live-item']}
-                      aria-label={`${$prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}: ${view.text}`}
-                      onclick={() => void chooseDivergenceItem(item)}
-                    >
-                      <span class="sub-number">{g.number}.{itemPosition(g.items, item.key)}</span>
-                      <span class="divergence-text">{view.text}</span>
-                      <span class="paste-label">
-                        {view.adjusted ? 'Vision' : $prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}
-                      </span>
-                    </button>
+                    <div class="sub-divergence-wrap">
+                      <button
+                        type="button"
+                        class={['sub-divergence', view.adjusted && 'vision-live-item']}
+                        aria-label={`${$prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}: ${view.text}`}
+                        onclick={() => void chooseDivergenceItem(item)}
+                      >
+                        <span class="sub-number">{g.number}.{itemPosition(g.items, item.key)}</span>
+                        <span class="divergence-text">{view.text}</span>
+                        <span class="paste-label">
+                          {view.adjusted ? 'Vision' : $prefs.copyMode === 'paste' ? 'Colar' : 'Copiar'}
+                        </span>
+                      </button>
+                      {#if organizeMode}
+                        <button
+                          type="button"
+                          class="sub-remove-btn"
+                          aria-label={`Remover divergência ${g.number}.${itemPosition(g.items, item.key)}`}
+                          title="Remover esta divergência"
+                          onclick={() => void removeSingleDivergenceItem(item.key)}
+                        >
+                          ×
+                        </button>
+                      {/if}
+                    </div>
                   {/each}
                 </div>
               {/if}
@@ -631,6 +918,7 @@
   {/if}
 
   {#if $activePage === 'oficina'}<Oficina />{/if}
+  {#if $activePage === 'ajuda'}<Ajuda />{/if}
   {#if $activePage === 'vision'}
     {#key $visionCity.id}<Vision city={$visionCity} />{/key}
   {/if}
@@ -640,7 +928,7 @@
   {/if}
 
   <!-- Fallback: No Active Menu -->
-  {#if noActiveMenu && $activePage !== 'oficina' && $activePage !== 'vision'}
+  {#if noActiveMenu && $activePage !== 'oficina' && $activePage !== 'vision' && $activePage !== 'ajuda'}
     <section id="no-active-menu" class="no-active-menu">
       <span aria-hidden="true">☁</span>
       <p>Nenhum menu ativo por aqui...</p>
@@ -756,5 +1044,179 @@
     background: #c62828;
     border-color: #c62828;
     color: #ffffff;
+  }
+
+  .active-tool-chip {
+    border-color: var(--accent) !important;
+    background: var(--accent-soft) !important;
+    color: var(--accent) !important;
+  }
+
+  .quick-div-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px 11px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--accent);
+    background: var(--surface-card-strong);
+    flex-shrink: 0;
+  }
+
+  .quick-div-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .quick-div-top strong {
+    font-size: 11.2px;
+    color: var(--ink-primary);
+  }
+
+  .quick-cat-switch {
+    display: inline-flex;
+    background: var(--surface-muted);
+    padding: 2px;
+    border-radius: var(--radius-xs);
+    gap: 2px;
+  }
+
+  .quick-cat-switch button {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: var(--radius-xs);
+    color: var(--ink-muted);
+    cursor: pointer;
+  }
+
+  .quick-cat-switch button.active {
+    background: var(--surface-card-strong);
+    color: var(--accent);
+  }
+
+  .quick-div-panel input,
+  .quick-div-panel select,
+  .quick-div-panel textarea {
+    margin: 0;
+    font-size: 11.5px;
+  }
+
+  .quick-div-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .organize-banner {
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px dashed var(--accent);
+    color: var(--accent);
+    font-size: 10.8px;
+    flex-shrink: 0;
+  }
+
+  .organize-card {
+    cursor: grab;
+  }
+
+  .organize-card.is-dragging {
+    opacity: 0.45;
+  }
+
+  .organize-card.is-drag-over {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .main-drag-grip {
+    color: var(--ink-muted);
+    font-size: 12px;
+    margin-right: 2px;
+  }
+
+  .main-organize-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    grid-column: 2 / 4;
+    justify-self: end;
+  }
+
+  .main-organize-btns button {
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-control);
+    background: var(--surface-card);
+    color: var(--ink-secondary);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .main-organize-btns button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .main-organize-btns button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .main-organize-btns button.org-del {
+    color: var(--danger);
+    border-color: rgba(200, 48, 35, 0.35);
+  }
+
+  .main-organize-btns button.org-del:hover {
+    background: rgba(200, 48, 35, 0.12);
+    border-color: var(--danger);
+  }
+
+  .sub-divergence-wrap {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .sub-divergence-wrap > .sub-divergence {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sub-remove-btn {
+    width: 26px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(200, 48, 35, 0.3);
+    background: rgba(200, 48, 35, 0.06);
+    color: var(--danger);
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  .sub-remove-btn:hover {
+    background: #c62828;
+    border-color: #c62828;
+    color: #fff;
+  }
+
+  .call-launch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 </style>

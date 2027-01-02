@@ -32,6 +32,7 @@
     $prefs.showVision ||
       $visionActive ||
       $prefs.showOficina ||
+      $prefs.showAjuda ||
       Boolean($pluginStatus.installed && $pluginStatus.enabled) ||
       Boolean($janusAiStatus.installed && $janusAiStatus.enabled) ||
       $installedModules.some((m) => m.enabled)
@@ -72,11 +73,21 @@
     reactMascot('wink', 'toggle');
   }
 
+  function toggleAjudaPlugin() {
+    const next = !$prefs.showAjuda;
+    updatePrefs((p) => {
+      p.showAjuda = next;
+    });
+    if (!next && $activePage === 'ajuda') showPage('divergences');
+    reactMascot('wink', 'toggle');
+  }
+
   function disableAllPlugins() {
     deactivateVision();
     updatePrefs((p) => {
       p.showVision = false;
       p.showOficina = false;
+      p.showAjuda = false;
     });
     if ($pluginStatus.installed && $pluginStatus.enabled) {
       onPluginOperate('toggle', false);
@@ -194,7 +205,7 @@
         </div>
         {#if $prefs.showHelp}
           <p class="small plugin-desc">
-            Conferência de planilhas CSV e consulta rápida de manuais operacionais.
+            Conferência de planilhas CSV, geração de PDFs de divergências e Panorama do projeto.
           </p>
         {/if}
       </div>
@@ -219,6 +230,53 @@
           onclick={toggleCheckPlugin}
         >
           {$prefs.showOficina ? 'Desativar' : 'Ativar'}
+        </Button>
+      </div>
+    </article>
+
+    <!-- Ajuda -->
+    <article class={['plugin-list-row', $prefs.showAjuda && 'is-enabled']}>
+      <div class="plugin-meta">
+        <div class="plugin-heading-line">
+          <span class="plugin-icon-chip" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9.5" />
+              <path d="M9.4 9.3a2.7 2.7 0 1 1 4.3 2.2c-.9.6-1.7 1.2-1.7 2.3" />
+              <circle cx="12" cy="17.2" r="0.6" fill="currentColor" />
+            </svg>
+          </span>
+          <h3>Ajuda</h3>
+          {#if $prefs.showAjuda}
+            <span class="plugin-active-pill">Ativo</span>
+          {/if}
+        </div>
+        {#if $prefs.showHelp}
+          <p class="small plugin-desc">
+            Busca automaticamente suas dúvidas nos exemplos práticos de construções, lotes e casos especiais.
+          </p>
+        {/if}
+      </div>
+      <div class="plugin-actions">
+        {#if $prefs.showAjuda}
+          <Button
+            variant="primary"
+            style="width:auto;padding:6px 11px;"
+            onclick={() => {
+              reactMascot('idea', 'navigate');
+              showPage('ajuda');
+            }}
+          >
+            Abrir
+          </Button>
+        {/if}
+        <Button
+          variant="secondary"
+          role="switch"
+          aria-checked={$prefs.showAjuda}
+          style="width:auto;padding:6px 11px;"
+          onclick={toggleAjudaPlugin}
+        >
+          {$prefs.showAjuda ? 'Desativar' : 'Ativar'}
         </Button>
       </div>
     </article>

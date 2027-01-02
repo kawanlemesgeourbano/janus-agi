@@ -386,7 +386,9 @@ export async function radialAction(action: string, section: SettingsSection = 'g
           ? 'oficina'
           : action === 'vision'
             ? 'vision'
-            : 'divergences'
+            : action === 'ajuda'
+              ? 'ajuda'
+              : 'divergences'
   );
 }
 
@@ -410,14 +412,22 @@ export function showPage(page: PageId, override = false) {
   const $prefs = get(prefs);
   let target = page;
   if (target === 'divergences' && !$prefs.showDivergences && !override) {
-    target = $prefs.showParameters ? 'parameters' : 'divergences';
+    target = $prefs.showVision
+      ? 'vision'
+      : $prefs.showParameters
+        ? 'parameters'
+        : $prefs.showOficina
+          ? 'oficina'
+          : $prefs.showAjuda
+            ? 'ajuda'
+            : 'divergences';
   }
   if (target === 'parameters' && !$prefs.showParameters) {
     target = $prefs.showDivergences ? 'divergences' : 'parameters';
   }
   activePage.set(target);
   searchOverride.set(override);
-  if (target === 'parameters') {
+  if (target === 'parameters' || target === 'ajuda') {
     reactMascot('idea', 'navigate');
   } else if (target === 'plugins' || target.startsWith('module:')) {
     reactMascot('curious', 'navigate');

@@ -6,6 +6,13 @@
   import { formatDivergenceWithVision, visionActive, visionLive } from '../vision/monitor';
 
   let open = $derived($activeModal === 'category-picker' && $pickerState.active);
+  let optionViews = $derived(
+    $pickerState.items.map((item, index) => ({
+      item,
+      index,
+      view: formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive)
+    }))
+  );
 
   function toggleGuidance() {
     updatePrefs((p) => {
@@ -41,6 +48,14 @@
 >
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div onkeydown={handleKeydown} style="display:flex;flex-direction:column;gap:8px;">
+    {#if $visionActive}
+      <div class="vision-picker-top-strip" role="status">
+        <strong>Vision</strong>
+        <span>Lote: <b>{$visionLive.lotValue ? `${$visionLive.lotValue} m²` : $visionLive.lotZero ? '0,00 m²' : '—'}</b></span>
+        <span>Construção: <b>{$visionLive.builtValue ? `${$visionLive.builtValue} m²` : $visionLive.builtZero ? '0,00 m²' : '—'}</b></span>
+      </div>
+    {/if}
+
     <Button
       variant="chip"
       style="align-self:flex-start;"
@@ -65,20 +80,19 @@
     </p>
 
     <div class="picker-options" role="listbox" aria-label="Opções da divergência">
-      {#each $pickerState.items as item, index (item.key)}
-        {@const view = formatDivergenceWithVision(item, $activeCity, $visionLive, $visionActive)}
+      {#each optionViews as entry (entry.item.key)}
         <button
           type="button"
-          class={['picker-option', view.adjusted && 'vision-adjusted']}
+          class={['picker-option', entry.view.adjusted && 'vision-adjusted']}
           role="option"
-          aria-selected={index === $pickerState.index}
-          onfocus={() => pickerState.update((s) => ({ ...s, index }))}
-          onclick={() => void pickCategoryItem(index)}
+          aria-selected={entry.index === $pickerState.index}
+          onfocus={() => pickerState.update((s) => ({ ...s, index: entry.index }))}
+          onclick={() => void pickCategoryItem(entry.index)}
         >
-          {#if view.adjusted && view.badge}
-            <span class="vision-picker-pill">{view.badge}</span>
+          {#if entry.view.adjusted && entry.view.badge}
+            <span class="vision-picker-pill">{entry.view.badge}</span>
           {/if}
-          <span>{view.text}</span>
+          <span>{entry.view.text}</span>
         </button>
       {/each}
     </div>
@@ -86,6 +100,28 @@
 </Modal>
 
 <style>
+  .vision-picker-top-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(90deg, rgba(34, 139, 94, 0.14) 0%, var(--surface-card-strong) 85%);
+    border: 1px solid rgba(34, 139, 94, 0.36);
+    font-size: 10.5px;
+    color: var(--ink-secondary);
+  }
+
+  .vision-picker-top-strip strong {
+    color: var(--success);
+    font-weight: 700;
+  }
+
+  .vision-picker-top-strip b {
+    color: var(--ink-primary);
+  }
+
   .picker-option.vision-adjusted {
     display: flex;
     flex-direction: column;

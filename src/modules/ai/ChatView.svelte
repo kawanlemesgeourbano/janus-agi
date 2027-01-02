@@ -46,18 +46,61 @@
     chatHistories.update((map) => ({ ...map, [$prefs.city]: [] }));
   }
 
+  import { answerHelpQuestion, loadActiveHelpArticles } from '../ajuda/ajuda.mjs';
+
   async function handleSend(overrideText?: string) {
     if ($aiBusy) return;
-    if (!$connectedAgent) {
-      await closeChat();
-      openSettings('agent');
-      return;
-    }
     const text = (overrideText ?? question).trim();
     if (!text) return;
 
     const cityId = $prefs.city;
     const prevList = $chatHistories[cityId] ?? [];
+
+    // When Ajuda plugin is active and no external LLM is connected (or user asks with /ajuda),
+    // automatically hunt through the guides & examples and return the answer immediately!
+    if ($prefs.showAjuda && (!$connectedAgent || /^\/ajuda\b/i.test(text))) {
+      const cleanQuery = text.replace(/^\/ajuda\s*/i, '').trim() || text;
+      question = '';
+      aiBusy.set(true);
+      setMascotActivity('thinking', 'send');
+      chatHistories.update((map) => ({
+        ...map,
+        [cityId]: [...(map[cityId] ?? []), { role: 'user', text }]
+      }));
+      await scrollBottom();
+      try {
+        const { articles } = await loadActiveHelpArticles();
+        const hit = answerHelpQuestion(articles, cleanQuery);
+        const reply =
+          hit.found && hit.primary
+            ? `### ${hit.primary.title}\n\n${hit.answerParagraphs.join('\n\n')}${
+                hit.related.length > 1
+                  ? `\n\n**Tópicos relacionados na Ajuda:** ${hit.related
+                      .slice(1)
+                      .map((r: { title: string }) => r.title)
+                      .join(' · ')}`
+                  : ''
+              }`
+            : 'Não encontrei um caso direto nos exemplos da **Ajuda** com esses termos. Abra o menu **Ajuda** para explorar por categoria ou conecte um provedor de IA.';
+        chatHistories.update((map) => ({
+          ...map,
+          [cityId]: [...(map[cityId] ?? []), { role: 'assistant', text: reply }]
+        }));
+        reactMascot('respond', 'response');
+      } finally {
+        aiBusy.set(false);
+        setMascotActivity($chatOpen ? 'listening' : 'idle');
+        await scrollBottom();
+      }
+      return;
+    }
+
+    if (!$connectedAgent) {
+      await closeChat();
+      openSettings('agent');
+      return;
+    }
+
     connectionNotice = '';
     const started = performance.now();
     let firstMs = 0;
@@ -77,7 +120,19 @@
       });
     }
     const simple = /^(oi|olá|ola|bom dia|boa tarde|boa noite|teste|testando|obrigad[oa]|valeu)[.!?\s]*$/i.test(text);
-    const reference = includeContext && !simple
+    let helpSnippet = '';
+    if ($prefs.showAjuda && !simple) {
+      try {
+        const { articles } = await loadActiveHelpArticles();
+        const hit = answerHelpQuestion(articles, text);
+        if (hit.found && hit.primary) {
+          helpSnippet = `${hit.primary.title}: ${hit.answerParagraphs.join(' ')}`;
+        }
+      } catch {
+        /* Optional enrichment */
+      }
+    }
+    const baseRef = includeContext && !simple
       ? buildOperationalContext({
           city: $activeCity,
           projectDisplayName: projectLabel($activeCity.name),
@@ -86,6 +141,12 @@
           question: text
         })
       : undefined;
+    const reference =
+      baseRef && helpSnippet
+        ? { ...baseRef, exemploPraticoAjuda: helpSnippet }
+        : helpSnippet
+          ? { exemploPraticoAjuda: helpSnippet }
+          : baseRef;
 
     question = '';
     aiBusy.set(true);
@@ -194,7 +255,9 @@
     {#if !$connectedAgent}
       <div style="text-align:center;margin-bottom:12px;">
         <p class="small" style="margin-bottom:8px;">
-          Conecte sua chave API (Gemini, OpenAI, Claude ou compatível) para ativar o assistente contextualizado.
+          {$prefs.showAjuda
+            ? 'Plugin Ajuda ativo: pergunte abaixo para buscar nos exemplos locais, ou conecte uma chave de IA para respostas generativas.'
+            : 'Conecte sua chave API (Gemini, OpenAI, Claude ou compatível) para ativar o assistente contextualizado.'}
         </p>
         <Button
           id="chat-connect"
@@ -245,7 +308,7 @@
         id="ask-ai"
         variant="primary"
         style="width:auto;padding:7px 14px;"
-        disabled={!$connectedAgent || $aiBusy}
+        disabled={(!$connectedAgent && !$prefs.showAjuda) || $aiBusy}
         onclick={() => void handleSend()}
       >
         Enviar ↑

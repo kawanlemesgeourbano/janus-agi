@@ -512,3 +512,52 @@ export async function configureAppShortcuts() {
     });
   await keyChain;
 }
+
+/**
+ * Updates divergence items on the active project directly from the main Divergências screen,
+ * persisting into both `catalog` and `prefs.customCities` and refreshing shortcuts.
+ */
+export async function saveActiveProjectItems(nextItems: Item[], toastMessage?: string) {
+  const current = get(activeCity);
+  const id =
+    current.id ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `proj-${Date.now()}`);
+  const normalizedItems = nextItems.map((it, idx) => ({
+    key: it.key || `custom-${Date.now()}-${idx}`,
+    category: it.category.trim(),
+    text: it.text.trim()
+  }));
+
+  const updated: City = {
+    id,
+    name: current.name || 'Projeto Local',
+    source: current.source || 'Cadastro manual',
+    items: normalizedItems,
+    ...(current.documentText !== undefined ? { documentText: current.documentText } : {}),
+    guidance: structuredClone(getGuidanceForCity(current))
+  };
+
+  clearGuidanceCache(updated.id);
+  catalog.update((list) => {
+    const idx = list.findIndex((c) => c.id === updated.id);
+    if (idx >= 0) {
+      const copy = [...list];
+      copy[idx] = updated;
+      return copy;
+    }
+    return [...list, updated];
+  });
+
+  updatePrefs((p) => {
+    p.customCities = [...p.customCities.filter((c) => c.id !== updated.id), updated].slice(-50);
+    p.city = updated.id;
+  });
+
+  await configureAppShortcuts();
+  if (toastMessage) {
+    notify(toastMessage);
+  }
+}
+

@@ -67,7 +67,7 @@ const VALID_SECTORS = new Set<string>(['', ...SECTORS.map((s) => s.id)]);
 export type PositionPoint = { x: number; y: number };
 export type PositionSlots = [PositionPoint | null, PositionPoint | null, PositionPoint | null];
 
-export type PageId = 'vision' | 'oficina' | 'divergences' | 'parameters' | 'plugins' | `module:${string}`;
+export type PageId = 'vision' | 'oficina' | 'ajuda' | 'divergences' | 'parameters' | 'plugins' | `module:${string}`;
 export type SettingsSection = 'general' | 'appearance' | 'shortcuts' | 'agent';
 export type ActiveModal =
   | null
@@ -78,7 +78,9 @@ export type ActiveModal =
   | 'category-picker'
   | 'guidance-menu'
   | 'document-guide'
-  | 'sector-onboarding';
+  | 'sector-onboarding'
+  | 'quick-divergence'
+  | 'team-call';
 
 export type Item = { key: string; category: string; text: string };
 export type Guidance = { parameters: { title: string; text: string }[]; notes: Record<string, string> };
@@ -114,6 +116,7 @@ export type Prefs = {
   showParameters: boolean;
   showOficina: boolean;
   showVision: boolean;
+  showAjuda: boolean;
   showPickerGuidance: boolean;
   smartTransparency: boolean;
   corners: CornerMode;
@@ -134,13 +137,14 @@ export type Prefs = {
 export const EMPTY_PROJECT: City = { id: '', name: 'Nenhum projeto', source: '', items: [] };
 
 export const DEFAULT_PREFS: Prefs = {
-  settingsVersion: 18,
-  showHelp: false,
+  settingsVersion: 19,
+  showHelp: true,
   autoGreeting: true,
   showDivergences: true,
   showParameters: true,
   showOficina: true,
   showVision: true,
+  showAjuda: true,
   showPickerGuidance: true,
   name: '',
   authMode: '',
@@ -269,6 +273,7 @@ export function sanitizePrefs(saved: unknown, baseCatalog: City[]): { prefs: Pre
     'showParameters',
     'showOficina',
     'showVision',
+    'showAjuda',
     'showHelp'
   ] as const) {
     if (typeof s[k] === 'boolean') next[k] = s[k];
@@ -277,6 +282,7 @@ export function sanitizePrefs(saved: unknown, baseCatalog: City[]): { prefs: Pre
 
   if (!s.settingsVersion) next.sound = true;
   if (!s.settingsVersion || s.settingsVersion < 11) next.hover = true;
+  if (!s.settingsVersion || s.settingsVersion < 19) next.showHelp = true;
   if ((!s.settingsVersion || s.settingsVersion < 16) && next.anchor === 'top-right') next.anchor = 'custom';
   if (typeof s.city === 'string' && mergedCatalog.some((c) => c.id === s.city)) next.city = s.city;
   if (typeof s.prefix === 'string' && ['Control+Shift', 'Alt+Shift'].includes(s.prefix)) next.prefix = s.prefix;

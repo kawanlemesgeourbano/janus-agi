@@ -23,6 +23,7 @@
  }
  import {onDestroy} from 'svelte'
  import {activities,exportActivities} from './activities.mjs'
+ import {recordProjectPanoramaRun, type PanoramaRunKind} from './panorama-store'
  import {tauriService} from '../../services/tauri'
  type Issue={line:number;field:string;found:string;reason:string}
  type Report=Omit<ReturnType<typeof activities>,'groups'|'unmatched'> & {unmatched?:number} & {groups:{cci:string;issues:Issue[]}[]}
@@ -42,12 +43,38 @@
    if(f.size>40*1024*1024){message='Limite de 40 MB por arquivo.';return}
    files=files.map((v,j)=>i===j?f:v)
  }
+ function recordAuditToPanorama(rep: Report){
+   const fieldCounts=new Map<string,number>()
+   const samples:{code:string;detail:string}[]=[]
+   for(const grp of rep.groups??[]){
+     for(const iss of grp.issues??[]){
+       fieldCounts.set(iss.field,(fieldCounts.get(iss.field)||0)+1)
+       if(samples.length<15){
+         samples.push({code:grp.cci?`CCI ${grp.cci}`:`Linha ${iss.line}`,detail:`${iss.field}: ${iss.reason}`})
+       }
+     }
+   }
+   const topIssueTypes=[...fieldCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([label,count])=>({label,count}))
+   const kindMap:Record<string,PanoramaRunKind>={activities:'check-activities',cross:'check-cross',descriptions:'check-descriptions'}
+   const labelMap:Record<string,string>={activities:'Check · Atividades extras',cross:'Check · Conferência cruzada',descriptions:'Check · Descrições de divergências'}
+   recordProjectPanoramaRun($activeCity.id,{
+     kind:kindMap[mode]??'check-activities',
+     label:labelMap[mode]??'Janus Check',
+     sourceName:files.filter(Boolean).map(f=>f!.name).join(' + ')||'CSV local',
+     totalRecords:rep.total||0,
+     affectedRecords:rep.affected||0,
+     totalIssues:rep.errors||0,
+     unmatchedCount:rep.unmatched,
+     topIssueTypes,
+     sampleFindings:samples
+   })
+ }
  function load(){
    stop();result=undefined;query=field=message='';limit=30
    busy=true
    try{
      worker=new Worker(new URL('./activities.worker.mjs',import.meta.url),{type:'module'})
-     worker.onmessage=({data})=>{result=data.report;message=data.error??'';stop()}
+     worker.onmessage=({data})=>{result=data.report;message=data.error??'';if(data.report)recordAuditToPanorama(data.report);stop()}
      worker.onerror=()=>{message='Falha ao iniciar a conferência local.';stop()}
      worker.postMessage({mode,files,config:{city:projectLabel($activeCity.name),items:mode==='descriptions'?$activeCity.items.map(({category,text})=>({category,text})):[],...settings}})
    }catch(e){message=String(e);stop()}

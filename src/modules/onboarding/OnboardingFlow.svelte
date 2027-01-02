@@ -88,6 +88,8 @@
   let resolvedSector = $state<SectorId>('producao');
   let arrowHover = $state(false);
   let easterEggActive = $state(false);
+  let exitingWelcome = $state(false);
+  let greetingExiting = $state(false);
 
   let fontTipVisible = $state(false);
   let fontTipTimer = 0;
@@ -98,6 +100,8 @@
   let easterRaf = 0;
   let idleEmoteTimer = 0;
   let greetingTimer = 0;
+  let greetingFadeTimer = 0;
+  let welcomeExitTimer = 0;
   let cooldownInterval = 0;
   let sectorLookupTimer = 0;
   let sectorLookupSeq = 0;
@@ -124,7 +128,7 @@
   async function initLogoCanvas(autoPlay = false) {
     if (!logoCanvas) return;
     try {
-      logoCtrl = await setupLogo(logoCanvas, { autoPlay });
+      logoCtrl = await setupLogo(logoCanvas, { autoPlay, speed: 0.56 });
     } catch {
       logoCtrl = null;
     }
@@ -137,7 +141,7 @@
       if ($onboardingStage === 'welcome' && !document.hidden) {
         logoCtrl?.play();
       }
-    }, 12500);
+    }, 14500);
   }
 
   function scheduleEasterEgg() {
@@ -269,6 +273,7 @@
   $effect(() => {
     const stage = $onboardingStage;
     if (stage === 'welcome') {
+      exitingWelcome = false;
       errorMsg = '';
       infoMsg = '';
       canConfirmNow = false;
@@ -281,6 +286,7 @@
         scheduleEasterEgg();
       }
     } else if (stage === 'preferences') {
+      exitingWelcome = false;
       window.clearTimeout(easterEggTimer);
       easterEggActive = false;
       if (prevStage !== 'preferences') {
@@ -315,12 +321,30 @@
     cancelAnimationFrame(easterRaf);
     window.clearInterval(idleEmoteTimer);
     window.clearTimeout(greetingTimer);
+    window.clearTimeout(greetingFadeTimer);
+    window.clearTimeout(welcomeExitTimer);
     window.clearTimeout(fontTipTimer);
     window.clearInterval(cooldownInterval);
     window.clearTimeout(sectorLookupTimer);
     document.documentElement.dataset.font = $prefs.fontPreset;
     logoCtrl?.stop();
   });
+
+  function transitionAfterAccess(commit: () => void) {
+    if (exitingWelcome) return;
+    window.clearTimeout(welcomeExitTimer);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      commit();
+      return;
+    }
+    exitingWelcome = true;
+    botEngine.triggerEmote('happy');
+    Sound.play('softAppear');
+    welcomeExitTimer = window.setTimeout(() => {
+      exitingWelcome = false;
+      commit();
+    }, 620);
+  }
 
   function switchAuthView(next: AuthView) {
     skipSplash();
@@ -350,10 +374,13 @@
   }
 
   function chooseLocal() {
+    if (exitingWelcome) return;
     skipSplash();
     errorMsg = '';
     infoMsg = '';
-    startLocalAccount();
+    transitionAfterAccess(() => {
+      startLocalAccount();
+    });
   }
 
   function handlePasswordInput(val: string) {
@@ -384,20 +411,39 @@
 
   function advanceFromName() {
     window.clearTimeout(greetingTimer);
+    window.clearTimeout(greetingFadeTimer);
+    greetingExiting = false;
     prefStep = 'greeting';
-    botEngine.greet(4.8);
-    Sound.play('wave');
-    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 800 : 3900;
+    botEngine.greet(9.2);
+    Sound.play('greet');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      greetingTimer = window.setTimeout(() => {
+        if (prefStep === 'greeting') {
+          prefStep = 'visual';
+          Sound.play('softAppear');
+        }
+      }, 2200);
+      return;
+    }
+    greetingFadeTimer = window.setTimeout(() => {
+      if (prefStep === 'greeting') {
+        greetingExiting = true;
+      }
+    }, 8100);
     greetingTimer = window.setTimeout(() => {
       if (prefStep === 'greeting') {
+        greetingExiting = false;
         prefStep = 'visual';
         Sound.play('softAppear');
       }
-    }, delay);
+    }, 8800);
   }
 
   function advanceFromGreeting() {
     window.clearTimeout(greetingTimer);
+    window.clearTimeout(greetingFadeTimer);
+    greetingExiting = false;
     prefStep = 'visual';
     Sound.play('softAppear');
   }
@@ -460,9 +506,9 @@
       if (view === 'login') {
         const user = await supabaseService.signInWithEmail(email, password);
         password = '';
-        completeSupabaseAuth(user);
+        transitionAfterAccess(() => completeSupabaseAuth(user));
       } else if (view === 'signup') {
-        const res = await supabaseService.signUpWithEmail(email, password, displayName);
+        const res = await supabaseService.signUpWithEmail(email, password);
         password = '';
         confirmPassword = '';
         if (res.needsConfirmation) {
@@ -472,12 +518,13 @@
           startResendCooldown(30);
           reactMascot('happy', 'connected');
         } else if (res.user) {
-          completeSupabaseAuth(res.user);
+          const confirmedUser = res.user;
+          transitionAfterAccess(() => completeSupabaseAuth(confirmedUser));
         }
       } else if (view === 'confirm') {
         const user = await supabaseService.verifySignupOtp(email, otpCode);
         otpCode = '';
-        completeSupabaseAuth(user);
+        transitionAfterAccess(() => completeSupabaseAuth(user));
       } else if (view === 'reset') {
         if (resetStep === 'request') {
           await supabaseService.resetPassword(email);
@@ -494,7 +541,7 @@
           password = '';
           confirmPassword = '';
           infoMsg = 'Senha atualizada com sucesso!';
-          completeSupabaseAuth(user);
+          transitionAfterAccess(() => completeSupabaseAuth(user));
         }
       }
     } catch (err) {
@@ -586,15 +633,15 @@
     }}
   >
     {#if $onboardingStage === 'welcome'}
-      <!-- Layered modern blue rising aurora -->
-      <div class="aurora-stage" aria-hidden="true">
+      <!-- Layered modern blue left-to-right sweeping aurora -->
+      <div class={['aurora-stage', exitingWelcome && 'is-exiting']} aria-hidden="true">
         <div class="aurora-wave aurora-wave-1"></div>
         <div class="aurora-wave aurora-wave-2"></div>
         <div class="aurora-ring"></div>
       </div>
 
       <!-- 1-minute Easter Egg: mini Janus strolling along the bottom waving -->
-      {#if easterEggActive}
+      {#if easterEggActive && !exitingWelcome}
         <div class="easter-egg-track" aria-hidden="true">
           <div class="easter-egg-walker">
             <canvas bind:this={easterCanvas} width="96" height="96"></canvas>
@@ -602,7 +649,7 @@
         </div>
       {/if}
 
-      <div class="welcome-layout">
+      <div class={['welcome-layout', exitingWelcome && 'is-exiting']}>
         <div class={['onboarding-card', view !== 'choice' && 'is-auth-card']}>
           <div class={['onboarding-hero', introPhase !== 'ready' ? 'hero-splash' : 'hero-settled', view !== 'choice' && 'hero-compact']}>
             <div class={['onboarding-mascot-wrap', introPhase !== 'aurora' && 'emerged']}>
@@ -618,14 +665,16 @@
                 id="welcome-logo"
                 aria-label="Janus animado"
                 onclick={() => {
-                  botEngine.greet(4.0);
+                  botEngine.greet(5.0);
                   logoCtrl?.play();
                   Sound.play('wave');
                 }}
               ></canvas>
             </div>
             {#if view === 'choice'}
-              <p class={['onboarding-tagline', introPhase === 'ready' && 'shown']}>Assistente corporativo</p>
+              <p class={['onboarding-tagline', introPhase === 'ready' && 'shown']}>
+                Assistente de Geoprocessamento e Cadastro Imobiliário
+              </p>
             {/if}
           </div>
 
@@ -700,33 +749,8 @@
 
                   {#if !supabaseService.isConfigured}
                     <p class="auth-notice" role="status">
-                      Serviço online indisponível neste build. Use Conta Local para continuar.
+                      Serviço online indisponível neste build. Clique em Acessar sem criar conta para continuar.
                     </p>
-                  {/if}
-
-                  {#if view === 'signup'}
-                    <button
-                      type="button"
-                      class="local-account-banner"
-                      disabled={busy}
-                      onclick={chooseLocal}
-                    >
-                      <span>Usar Conta Local</span>
-                      <span aria-hidden="true">→</span>
-                    </button>
-
-                    <div class="auth-field auth-stagger-1">
-                      <label class="field-label" style="margin-top:4px;" for="auth-name">NOME DE EXIBIÇÃO (OPCIONAL)</label>
-                      <input
-                        id="auth-name"
-                        type="text"
-                        maxlength="100"
-                        autocomplete="name"
-                        placeholder="Como o Janus deve chamar você"
-                        onfocus={() => botEngine.triggerEmote('listening')}
-                        bind:value={displayName}
-                      />
-                    </div>
                   {/if}
 
                   <div class="auth-field auth-stagger-2">
@@ -922,28 +946,27 @@
                       {/if}
                     </Button>
 
-                    {#if view === 'login'}
+                    {#if view === 'login' || view === 'signup'}
                       <button
                         id="choose-local-account"
                         type="button"
                         class="local-account-banner"
-                        disabled={busy}
+                        disabled={busy || exitingWelcome}
                         onclick={chooseLocal}
                       >
-                        <span>Usar Conta Local</span>
-                        <span aria-hidden="true">→</span>
+                        <span>Acessar sem criar conta</span>
                       </button>
                     {:else if view === 'reset' || view === 'confirm'}
                       <div class="auth-secondary-row">
                         <Button
                           variant="ghost"
-                          disabled={busy}
+                          disabled={busy || exitingWelcome}
                           onclick={() => switchAuthView('login')}
                         >
                           ← Voltar para entrar
                         </Button>
-                        <Button variant="ghost" disabled={busy} onclick={chooseLocal}>
-                          Usar Conta Local
+                        <Button variant="ghost" disabled={busy || exitingWelcome} onclick={chooseLocal}>
+                          Acessar sem criar conta
                         </Button>
                       </div>
                     {/if}
@@ -1009,13 +1032,21 @@
           {/key}
         {:else if prefStep === 'greeting'}
           {#key 'step-greeting'}
-            <button type="button" class="wizard-card wizard-centered greeting-stage step-enter-slow" onclick={advanceFromGreeting}>
+            <button
+              type="button"
+              class={['wizard-card wizard-centered greeting-stage step-enter-greeting', greetingExiting && 'is-fading-out']}
+              onclick={advanceFromGreeting}
+            >
               <div class="janus-speech-pill">{oiSpeech}</div>
-              <div class="wizard-mascot wizard-mascot-large">
+              <div class="wizard-mascot wizard-mascot-large greeting-mascot-slow">
                 <div class="mascot-halo" aria-hidden="true"></div>
                 <MascotCanvas />
               </div>
               <h2 class="greeting-hero-title">{welcomeSalutation}</h2>
+              <span class="greeting-skip-hint">Clique em qualquer lugar para continuar</span>
+              <span class="greeting-progress-track" aria-hidden="true">
+                <i class="greeting-progress-bar"></i>
+              </span>
             </button>
           {/key}
         {:else if prefStep === 'visual'}
@@ -1469,6 +1500,22 @@
     min-height: 100%;
     display: flex;
     flex-direction: column;
+    transition:
+      opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.62s cubic-bezier(0.22, 1, 0.36, 1),
+      filter 0.56s ease;
+  }
+
+  .welcome-layout.is-exiting {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.985);
+    filter: blur(4px);
+    pointer-events: none;
+  }
+
+  .aurora-stage.is-exiting {
+    opacity: 0;
+    transition: opacity 0.6s ease;
   }
 
   .onboarding-card {
@@ -1478,11 +1525,12 @@
     flex-direction: column;
     gap: 16px;
     margin: auto;
-    padding: 10px 0 14px;
+    padding: 14px 0 16px;
   }
 
   .onboarding-card.is-auth-card {
-    gap: 10px;
+    gap: 14px;
+    padding: 22px 0 18px;
   }
 
   .onboarding-hero {
@@ -1490,18 +1538,23 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    gap: 6px;
-    padding: 4px 0 2px;
-    transition: transform 1.05s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.6s ease;
+    gap: 8px;
+    padding: 8px 0 4px;
+    transition: transform 1.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.9s ease;
     will-change: transform;
   }
 
   .onboarding-hero.hero-splash {
-    transform: translateY(78px) scale(1.1);
+    transform: translate(-18px, 64px) scale(1.06);
   }
 
   .onboarding-hero.hero-settled {
-    transform: translateY(0) scale(1);
+    transform: translate(0, 0) scale(1);
+  }
+
+  .onboarding-hero.hero-compact {
+    padding: 12px 0 6px;
+    gap: 10px;
   }
 
   .onboarding-hero.hero-compact .onboarding-mascot-wrap.emerged {
@@ -1509,8 +1562,9 @@
   }
 
   .onboarding-hero.hero-compact .onboarding-logo-wrap {
-    width: 158px;
-    height: 48px;
+    width: 168px;
+    height: 54px;
+    margin-top: 2px;
   }
 
   .onboarding-mascot-wrap {
@@ -1519,15 +1573,15 @@
     place-items: center;
     margin-bottom: 2px;
     opacity: 0;
-    transform: scale(0.36) translateY(20px);
+    transform: scale(0.42) translate(-24px, 14px);
     transition:
-      transform 1.1s cubic-bezier(0.16, 1, 0.3, 1),
-      opacity 0.8s ease;
+      transform 1.45s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 1.1s ease;
   }
 
   .onboarding-mascot-wrap.emerged {
     opacity: 1;
-    transform: scale(1.18) translateY(0);
+    transform: scale(1.16) translate(0, 0);
   }
 
   .mascot-halo {
@@ -1536,7 +1590,7 @@
     border-radius: 50%;
     background: radial-gradient(circle, rgba(90, 178, 242, 0.36), rgba(60, 128, 192, 0) 70%);
     pointer-events: none;
-    animation: janus-halo-breathe 3.6s ease-in-out infinite;
+    animation: janus-halo-breathe 3.8s ease-in-out infinite;
   }
 
   @keyframes janus-halo-breathe {
@@ -1551,22 +1605,25 @@
   }
 
   .onboarding-logo-wrap {
-    width: 214px;
-    height: 70px;
+    width: 218px;
+    height: 72px;
     display: grid;
     place-items: center;
     opacity: 0;
-    transform: translateY(-22px) scale(0.9);
+    transform: translateX(-34px) scale(0.96);
+    clip-path: inset(0 100% 0 0);
     transition:
-      width 0.35s ease,
-      height 0.35s ease,
-      opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1),
-      transform 0.95s cubic-bezier(0.16, 1, 0.3, 1);
+      width 0.38s ease,
+      height 0.38s ease,
+      opacity 1.35s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 1.55s cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 1.6s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .onboarding-logo-wrap.shown {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(0) scale(1);
+    clip-path: inset(0 0% 0 0);
   }
 
   .onboarding-logo-wrap canvas {
@@ -1575,7 +1632,7 @@
     max-height: 68px;
     object-fit: contain;
     cursor: pointer;
-    transition: filter 0.28s ease, transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: filter 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .onboarding-logo-wrap canvas:hover {
@@ -1587,19 +1644,23 @@
   }
 
   .onboarding-tagline {
-    margin: 2px 0 0;
+    margin: 4px 0 0;
+    max-width: 330px;
+    line-height: 1.45;
     font-size: 11px;
     font-weight: 600;
     color: var(--ink-secondary);
-    letter-spacing: 0.05em;
+    letter-spacing: 0.03em;
     opacity: 0;
-    transform: translateY(10px);
-    transition: opacity 0.65s ease 0.14s, transform 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.14s;
+    transform: translateX(-26px);
+    transition:
+      opacity 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.16s,
+      transform 1.3s cubic-bezier(0.22, 1, 0.36, 1) 0.16s;
   }
 
   .onboarding-tagline.shown {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
   }
 
   .onboarding-reveal {
@@ -1607,14 +1668,16 @@
     flex-direction: column;
     gap: 12px;
     opacity: 0;
-    transform: translateY(24px);
+    transform: translateX(-24px);
     pointer-events: none;
-    transition: opacity 0.7s ease 0.18s, transform 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.14s;
+    transition:
+      opacity 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.24s,
+      transform 1.35s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
   }
 
   .onboarding-reveal.visible {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
     pointer-events: auto;
   }
 
@@ -1650,9 +1713,9 @@
     color: #ffffff;
     box-shadow: 0 6px 20px rgba(32, 66, 92, 0.24);
     transition:
-      transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-      box-shadow 0.28s ease,
-      border-color 0.24s ease;
+      transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.36s ease,
+      border-color 0.28s ease;
   }
 
   .access-hero-btn:hover {
@@ -1667,7 +1730,7 @@
     background: linear-gradient(90deg, rgba(114, 186, 235, 0.32), rgba(255, 255, 255, 0.14));
     transform: scaleX(0);
     transform-origin: left center;
-    transition: transform 0.44s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 0.78s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
   }
@@ -1695,7 +1758,7 @@
     display: grid;
     place-items: center;
     transition:
-      transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
       background 0.24s ease,
       box-shadow 0.24s ease;
   }
@@ -1725,7 +1788,7 @@
     margin-top: auto;
     opacity: 0;
     transform: translateY(10px);
-    transition: opacity 0.65s ease 0.25s, transform 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.22s;
+    transition: opacity 0.85s ease 0.3s, transform 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.26s;
   }
 
   .onboarding-bottom-bar.visible {
@@ -1812,13 +1875,27 @@
   }
 
   .step-enter-slow {
-    animation: wizard-slide-in-smooth 1.05s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: wizard-slide-in-smooth 1.05s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .step-enter-greeting {
+    animation: wizard-slide-in-smooth 1.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition:
+      opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.68s cubic-bezier(0.22, 1, 0.36, 1),
+      filter 0.65s ease;
+  }
+
+  .step-enter-greeting.is-fading-out {
+    opacity: 0 !important;
+    transform: translateY(-12px) scale(0.985) !important;
+    filter: blur(3px) !important;
   }
 
   @keyframes wizard-slide-in-smooth {
     0% {
       opacity: 0;
-      transform: translateY(30px) scale(0.96);
+      transform: translateY(24px) scale(0.97);
       filter: blur(3px);
     }
     100% {
@@ -1836,22 +1913,35 @@
   }
 
   .wizard-mascot-large {
-    transform: scale(1.26);
-    margin: 8px 0 14px;
+    transform: scale(1.28);
+    margin: 12px 0 16px;
+  }
+
+  .greeting-mascot-slow {
+    animation: greeting-mascot-float 4.2s ease-in-out infinite;
+  }
+
+  @keyframes greeting-mascot-float {
+    0%, 100% {
+      transform: scale(1.28) translateY(0);
+    }
+    50% {
+      transform: scale(1.31) translateY(-5px);
+    }
   }
 
   .janus-speech-pill {
     position: relative;
     display: inline-block;
-    padding: 8px 18px;
+    padding: 9px 22px;
     border-radius: var(--radius-pill);
     background: var(--surface-card-strong);
     border: 1.5px solid var(--border-accent);
     color: var(--accent);
-    font-size: 16px;
+    font-size: 16.5px;
     font-weight: 700;
-    box-shadow: 0 8px 22px rgba(40, 88, 128, 0.16);
-    animation: speech-pop 0.72s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+    box-shadow: 0 10px 26px rgba(40, 88, 128, 0.16);
+    animation: speech-pop 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.32s both;
   }
 
   .janus-speech-pill::after {
@@ -1870,11 +1960,13 @@
   @keyframes speech-pop {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.9);
+      transform: translateY(14px) scale(0.92);
+      filter: blur(2px);
     }
     to {
       opacity: 1;
       transform: translateY(0) scale(1);
+      filter: blur(0);
     }
   }
 
@@ -1921,19 +2013,57 @@
   }
 
   .greeting-stage {
-    padding: 24px 16px;
+    padding: 28px 18px;
     border-radius: var(--radius-lg);
     cursor: pointer;
-    gap: 10px;
+    gap: 12px;
   }
 
   .greeting-hero-title {
-    margin: 0;
-    font-size: 18px;
+    margin: 2px 0 0;
+    font-size: 18.5px;
     font-weight: 650;
-    color: var(--ink-secondary);
-    letter-spacing: -0.01em;
-    line-height: 1.3;
+    color: var(--ink-primary);
+    letter-spacing: -0.015em;
+    line-height: 1.35;
+    animation: speech-pop 1.35s cubic-bezier(0.22, 1, 0.36, 1) 0.78s both;
+  }
+
+  .greeting-skip-hint {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    letter-spacing: 0.02em;
+    margin-top: 6px;
+    animation: speech-pop 1.2s cubic-bezier(0.22, 1, 0.36, 1) 1.45s both;
+  }
+
+  .greeting-progress-track {
+    width: 112px;
+    height: 3px;
+    border-radius: var(--radius-pill);
+    background: rgba(104, 141, 165, 0.2);
+    overflow: hidden;
+    margin-top: 2px;
+    animation: speech-pop 1s ease 1.45s both;
+  }
+
+  .greeting-progress-bar {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    transform-origin: left center;
+    animation: greeting-bar-fill 8.1s linear forwards;
+  }
+
+  @keyframes greeting-bar-fill {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
   }
 
   .wizard-head {
@@ -2064,7 +2194,7 @@
   }
 
   .auth-step-enter {
-    animation: auth-card-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: auth-card-in 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   @keyframes auth-card-in {
@@ -2103,10 +2233,12 @@
   .local-account-banner {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
     width: 100%;
-    padding: 9px 12px;
-    margin: 4px 0 2px;
+    padding: 9px 14px;
+    margin: 2px 0 0;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-control);
     background: var(--surface-control);
@@ -2313,10 +2445,11 @@
   .font-preset-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
-    max-height: 196px;
+    gap: 8px;
+    max-height: 208px;
     overflow-y: auto;
-    padding-right: 2px;
+    padding: 6px 5px;
+    margin: -2px -3px 0;
   }
 
   .font-preset-card {
@@ -2329,6 +2462,10 @@
     border: 1.5px solid var(--border-card);
     background: var(--surface-card-strong);
     transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .font-preset-card:focus-visible {
+    outline-offset: -2px;
   }
 
   .font-preset-card:hover {
